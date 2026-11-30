@@ -2729,3 +2729,15 @@ regist/productbasic-ccGoods・-goodsSelection・-goodsOptionPriceBasic・-goodsO
 - **何を→何に**: HEADER_FIELDS に summary を足し、頭の欄の画面に「概要・仕様」の欄を置いた。一括入力は同じ口（update_header）・カルテの C.target（save_section）・起票経路は人の確認（save_check、メモに石原さんの書いた経路）で入れ、gate.review で G0 通過。起票経路の語（「ユーザー様アンケート分析より」「社内アイデア採点」）はアイデアの起票経路の語彙に無いので、コードにせずメモに残した
 - **どう確かめたか**: tests/test_ops_review.py に1件（頭の欄で summary を入れると G0 の欠けから消える・上書きには理由）。HEADER_FIELDS から外すと落ちる。一括入力は本番の写しで先に流してから本番へ
 
+## ADR-169 — 企画スプシからカルテへ毎朝写す（FR-332 段階2・2026-11-30）
+
+- **きっかけ**: 石原さん 11/30 15:17（ChatWork 商品開発）。対応表の案（docs/plan_sheet/対応表_案_2026-11-20.md）はそのままでよい。カルテにあってスプシに無い2項目は、スプシに欄を足さず既存のタブを読む（E. 生産方法 ←「マニュアル」で始まるタブ、E. 主要リスク ← ⑨販売価格の「②思いがけないコストが発生する可能性」の表）。発売済まで毎朝の自動＋カルテの手動ボタン
+- **十文字さんの選択（11/30）**: 読み取りは Auto GROWTH の既存のサービスアカウント（funcreate-hub-reader@claude-sheets-helper-500500）を使う（11/19 の「使わない」を改めた）。毎朝＋ボタンの両方
+- **何を→何に**:
+  - app/gsheet.py: Sheets API を readonly で読むだけの口。JWT は cryptography で組む（google-auth は入っていない）。鍵は config/gsheet-service-account.json（0600・git に入れない）
+  - app/plansheet_sync.py: タブ名と見出しの語でセルを探して取り出す（番地で決め打ちしない。テンプレートの版ごとに行がずれていた）。テンプレートにもともとある文字（plansheet_template.json）・AI への指示文・認証情報らしいセルは写さない。④資材は 13 行目まで（API で読む範囲もコードの中も）
+  - 上書きの決まり: 欄ごとに「前回写した値」の指紋を持ち（migration 078 plan_sheet_field）、いまのカルテと違えば人が直したとみなして写さない。写す前から入っていた値も守る。ただし 10/09 の一度きりの移行（updated_by=移行（準備シート））の節は上書きする。スプシが空ならカルテを消さない。開発タイプは空のときだけ。発売日・商品名・チェックは写さない（発売日が違えば注意を出す）
+  - 毎朝: tools/plansheet_sync.py --apply（newproduct-plansheet.timer 6:40）。対象は URL があり発売済・追跡中・中止・保留でない案件。ボタン（POST /api/projects/<id>/plan-sheet-sync）はいつでも
+- **どう確かめたか**: tests/test_plansheet_sync.py 13件。手で直した欄の守りと13行目の切りを外すとそれぞれ落ちる。本番の写しで実際の12本を読み、開発中の案件に写せること、2回目は「写す 0」であること、58c8（テンプレートでない）は「読めない」と出ることを見た
+- **残る穴**: 見出しの語を変えたスプシは、その欄が取れない（空になるだけで消さない）。⑨の価格表・⑧の原価はメモとして行のまま写すので読みにくい
+

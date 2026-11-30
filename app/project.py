@@ -340,6 +340,7 @@ def detail(project_id: str, user_id: str = "") -> dict | None:
             "summary": p["summary"], "from_sheet": bool(p["source_sheet"]),
             "cat1": p["cat1"], "cat2": p["cat2"], "cat3": p["cat3"], "size": p["size"],
             "plan_sheet_url": p["plan_sheet_url"],        # 企画スプシ（FR-332）
+            "plan_sheet_run": _plan_sheet_run(p["id"]),   # 最後に企画スプシから取り込んだ結果（段階2・ADR-169）
             "revenue": ("含めない" if not p["revenue_counted"]
                         else f"含める（{p['revenue_basis'] or '方式未選択'}）"),
             "source_of_truth": p["source_of_truth"],
@@ -624,6 +625,14 @@ HEADER_FIELDS = {"internal_name": "社内呼称", "flow_type": "開発タイプ"
                  # 概要・仕様（G0 の条件）。作ったあとに直す口が無く、年間プランから起こした案件は画面で G0 を通せなかった
                  # （2026-11-27 石原さんの一括入力の依頼で分かった・FR-339）
                  "summary": "概要・仕様"}
+
+
+def _plan_sheet_run(pid: str):
+    from app import plansheet_sync
+    try:
+        return plansheet_sync.last_run(pid)
+    except Exception:  # noqa: BLE001 移行前の DB（表が無い）でもカルテは開ける
+        return None
 
 
 def update_header(pid: str, fields: dict, reason: str, user_id: str) -> dict:

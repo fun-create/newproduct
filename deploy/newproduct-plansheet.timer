@@ -1,0 +1,11 @@
+# 毎朝 6:40（始業前に写しておく。石原さん 11/30「毎朝1回でも十分」）
+[Unit]
+Description=NEW PRODUCT 企画スプシの毎朝の写し（毎日 6:40）
+
+[Timer]
+OnCalendar=*-*-* 06:40:00 Asia/Tokyo
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

@@ -1186,6 +1186,17 @@ class H(BaseHTTPRequestHandler):
                 r = project_m.add_memo(pid, d.get("body", ""), uid)
                 store.audit(uid, "project.memo", pid, {}, ip)
                 return self.sendj(200, r)
+            if what == "plan-sheet-sync":
+                # 企画スプシから取り込む（FR-332 段階2・ADR-169）。発売済のあとも押せる（毎朝の写しは発売済で止まる）
+                from app import plansheet_sync
+                pr = store.one("SELECT source_of_truth FROM project WHERE id=?", (pid,))
+                if pr is None:
+                    raise LookupError("案件がありません")
+                if pr["source_of_truth"] != "app":
+                    raise PermissionError("Drive 側が正本の案件はアプリで編集できません")
+                r = plansheet_sync.sync(pid, uid)
+                store.audit(uid, "project.plan_sheet_sync", pid, {k: r.get(k) for k in ("ok", "written", "kept", "message")}, ip)
+                return self.sendj(200, r)
             if what == "header":
                 r = project_m.update_header(pid, d, d.get("reason", ""), uid)
                 store.audit(uid, "project.header", pid, {k: d.get(k) for k in project_m.HEADER_FIELDS if k in d}, ip)

@@ -994,6 +994,35 @@
     });
     return f;
   }
+  /** 企画スプシから取り込む（FR-332 段階2・ADR-169）。毎朝も写す（発売済まで）。NP で手で直した欄は上書きしない */
+  function planSheetSync(pid, h) {
+    var w = el("div", { "class": "np-sub" });
+    var r = h.plan_sheet_run;
+    function said(x) {
+      if (!x) return "まだ取り込んでいません（毎朝、発売済になるまで自動で取り込みます）";
+      var t = "最後に取り込んだ: " + x.ran_at + "（" + (x.ran_by === "daily" ? "毎朝" : x.ran_by) + "）";
+      if (!x.ok) return t + "。読めませんでした: " + (x.message || "");
+      t += "。写した " + (x.written.length ? x.written.join("・") : "なし");
+      if (x.kept.length) t += "／NP で直してあるので写さなかった " + x.kept.join("・");
+      return t;
+    }
+    var st = el("span", { role: "status", text: said(r) });
+    w.appendChild(st);
+    (r && r.notes || []).forEach(function (n) { w.appendChild(el("div", { "class": "np-warn", text: n })); });
+    if (h.editable) {
+      var bt = el("button", { type: "button", "class": "np-btn np-btn-sm", text: "スプシから取り込む" });
+      bt.addEventListener("click", function () {
+        bt.setAttribute("disabled", "disabled"); st.textContent = "取り込み中…";
+        post("/api/projects/" + encodeURIComponent(pid) + "/plan-sheet-sync", {}).then(function (x) {
+          if (!x.ok) { st.textContent = "読めませんでした: " + (x.message || ""); bt.removeAttribute("disabled"); return; }
+          go();
+        }).catch(function (e) { st.textContent = "できませんでした: " + e.message; bt.removeAttribute("disabled"); });
+      });
+      w.appendChild(txt(" ")); w.appendChild(bt);
+    }
+    return w;
+  }
+
   /** カルテの頭の欄を直す（点検 H-3）。空の欄を埋めるだけなら理由は要らない。発売予定日は下の別の欄 */
   function headerEdit(pid, h, meta) {
     var w = el("div");
@@ -1057,7 +1086,8 @@
           row("担当", dash(h.owner)),
           // 企画スプシ（FR-332 段階1）。URL は Google スプレッドシートの形だけをサーバーが受ける
           el("tr", null, [el("th", { text: "企画スプシ" }), el("td", null, [h.plan_sheet_url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(h.plan_sheet_url)
-            ? el("a", { href: h.plan_sheet_url, target: "_blank", rel: "noopener noreferrer", text: "開く" }) : txt("—")])]),
+            ? el("a", { href: h.plan_sheet_url, target: "_blank", rel: "noopener noreferrer", text: "開く" }) : txt("—"),
+            h.plan_sheet_url ? planSheetSync(d.id, h) : null])]),
           row("ステージ", h.stage),
           row("売上計上", h.revenue),
           h.effort_point === null ? el("tr", null, [el("th", { text: "工数ポイント" }), el("td", null, [tag("未確定", "neutral")])])

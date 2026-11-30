@@ -1,0 +1,28 @@
+# 企画スプシ → カルテの毎朝の写し（FR-332 段階2・ADR-169）。
+# **deploy/ は正本ではない。正本は /etc/systemd/system/。**配る前に diff -u で突き合わせる。
+#   sudo cp /opt/newproduct/deploy/newproduct-plansheet.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now newproduct-plansheet.timer
+# 鍵: /opt/newproduct/config/gsheet-service-account.json（0600・newproduct）。Auto GROWTH の funcreate-hub-reader の写し（2026-11-30 十文字さん）
+# 終了コード 1 = 読めなかった案件がある（共有されていない・テンプレートが違う）。ほかの案件は写している
+[Unit]
+Description=NEW PRODUCT 企画スプシの毎朝の写し
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=newproduct
+Group=newproduct
+WorkingDirectory=/opt/newproduct
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/opt/newproduct
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/newproduct/tools/plansheet_sync.py --apply
+TimeoutStartSec=15min
+SuccessExitStatus=1
+
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/opt/newproduct/data /opt/newproduct/logs

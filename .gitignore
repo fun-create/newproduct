@@ -52,3 +52,5 @@ _backup_*/
 config/weekly_feed_token
 config/calfc_callback_token
 config/secretary_guide_token
+# 企画スプシを読む鍵（Auto GROWTH の funcreate-hub-reader の写し・0600）。**絶対に入れない**
+config/gsheet-service-account.json
