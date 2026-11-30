@@ -114,7 +114,7 @@ def _right(tab, rows, r, c, n=4) -> str:
     return " ｜ ".join(vals)
 
 
-def _block_text(tab, rows, start=0, end=None, cols=None) -> str:
+def _block_text(tab, rows, start=0, end=None, cols=None, headings=True) -> str:
     """行をそのまま文に。テンプレートの見出しは、すぐ下に中身があるときだけ残す。"""
     end = len(rows) if end is None else min(end, len(rows))
     lines = []                        # (is_content, text)
@@ -131,7 +131,7 @@ def _block_text(tab, rows, start=0, end=None, cols=None) -> str:
     for i, (content, text) in enumerate(lines):
         if content:
             out.append(text)
-        elif i + 1 < len(lines) and lines[i + 1][0]:
+        elif headings and i + 1 < len(lines) and lines[i + 1][0]:
             out.append("■ " + text)   # 見出し（すぐ下に中身がある）
     return "\n".join(out).strip()
 
@@ -263,7 +263,7 @@ def ex_material(t: dict) -> str:
     h = _find(rows, lambda v: v == "資材名（社内）")
     if not h:
         return ""
-    body = _block_text(tab, rows, h[0] + 1, 13, cols=list(range(1, 17)))
+    body = _block_text(tab, rows, h[0] + 1, 13, cols=list(range(1, 17)), headings=False)   # 記入例の行は見出しにも残さない
     if not body:
         return ""
     head = " ｜ ".join(v for v in (_cell(rows, h[0], c) for c in range(1, 17)) if v)
