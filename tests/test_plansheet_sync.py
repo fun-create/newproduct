@@ -34,9 +34,10 @@ def sheet(summary="写真から作るアクスタスタンプ", target="ペッ�
     for i, d in enumerate(diff):
         dif[21 + i][5] = d
     dif[21 + len(diff)][5] = "あなたはプロのマーケターです。次の指示に従って"     # プロンプトは写さない
-    mat = [[""] * 10 for _ in range(16)]
+    mat = [[""] * 16 for _ in range(16)]
     mat[3][1] = "原材料コード"; mat[3][2] = "資材名（社内）"; mat[3][3] = "仕入業者・サイト名"
     mat[4][2] = "アクリル板 3mm"; mat[4][3] = "A社"
+    mat[5][12] = "送料\u3000○○円\n5,000円以上無料"; mat[5][13] = "クレジット（AMEX）"           # テンプレートの記入例
     mat[14][2] = "ログイン用"; mat[14][3] = "パスワード: secret"                   # 14行目以降は読まない
     if extra4:
         mat[4][3] = extra4
@@ -80,6 +81,7 @@ class PlanSheetSync(unittest.TestCase):
         self.assertNotIn("MAIN_UCHIWA", self.sec("C.target"))             # テンプレートの差し込み記号は写さない
         self.assertEqual(self.sec("C.diff"), "差別化A\n差別化B")              # プロンプトの行は入らない
         self.assertIn("アクリル板 3mm", self.sec("D.material"))
+        self.assertNotIn("AMEX", self.sec("D.material"))                    # テンプレートの記入例は写さない
         self.assertNotIn("secret", self.sec("D.material"))                  # 14行目以降（ログイン情報）は読まない
         self.assertNotIn("ログイン用", self.sec("D.material"))               # 守りの語に当たらない行も、14行目以降は入れない
         self.assertIn("'④資材の検討・決定'!A1:X13", [f"'{t}'!{rg}" for t, rg in self.m.RANGES])   # スプシから読む範囲も13行目まで
@@ -116,6 +118,13 @@ class PlanSheetSync(unittest.TestCase):
         r = self.m.sync(self.pid, "u", data=sheet())
         self.assertEqual(self.sec("C.diff"), "差別化A\n差別化B")
         self.assertIn("section:C.target", r["kept"])
+
+    def test_template_only_material_is_not_written(self):
+        t = sheet()
+        mat = t[1]["④資材の検討・決定"]
+        mat[4][2] = ""; mat[4][3] = ""
+        r = self.m.sync(self.pid, "u", data=t)
+        self.assertNotIn("section:D.material", r["written"])
 
     def test_held_project_is_not_daily_target(self):
         with self.store.tx() as c:
