@@ -90,6 +90,9 @@ ROLE_BY_LABEL = {
 ALL_FLOWS = [f[0] for f in FLOW_TYPES]
 # ④は G2 → G5 の簡易フロー（F-6-4・§5-6）。G1/G3/G4 は対象外
 NOT_NEWMODEL = [c for c in ALL_FLOWS if c != "newmodel"]
+# G1（評価通過）は⑤資材リニューアルも対象外（2026-12-01 十文字さん・石原さんの依頼・ADR-170）。
+# 既にある商品の資材の差し替えで、新しいアイデアの採点・重複チェックをする対象ではない
+G1_FLOWS = [c for c in NOT_NEWMODEL if c != "material"]
 
 
 def _item(key, label, check, goto, stage=None, hint=None):
@@ -120,7 +123,7 @@ GATES = [
               "アイデアから起こした案件は、アイデアの起票経路で埋まります"),
     ], "起票は軽いままにする。これだけ。"),
 
-    ("G1", 1, "評価通過", ["admin"], NOT_NEWMODEL, [
+    ("G1", 1, "評価通過", ["admin"], G1_FLOWS, [
         _item("scored", "採点済み", "manual", "C", "第1段",
               "アイデアが採点済みなら、それで埋まります"),
         _item("feasibility", "生産方法(1-5) 判定済み", "manual", "E", "第1段"),
