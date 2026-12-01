@@ -58,6 +58,10 @@ SECTION_KEYS = {k for s in SECTIONS for k, _ in s["fields"]}
 STAGES = ["起票", "評価済", "候補", "年間プラン採択", "コンセプト承認",
           "開発中", "生産確定", "発売済", "追跡中", "評価完了", "保留", "中止"]
 
+# 「進行中」= G0 を通して取り組むと決め、まだ発売していない案件（2026-12-01 石原さん・ADR-171）。
+# 起票（G0 前）・発売済/追跡中/評価完了・保留/中止は入れない
+IN_PROGRESS = ("評価済", "候補", "年間プラン採択", "コンセプト承認", "開発中", "生産確定")
+
 REVENUE_BASIS = ["全額", "増分"]
 REVENUE_OPT_OUT = ("pagerenew",)       # 既定で新商品売上に含めない開発タイプ（ページリニューアル）
 
@@ -208,9 +212,12 @@ def expand_tasks(project_id: str, user_id: str) -> int:
 # ── 読む ──────────────────────────────────────────────
 def _filters(args: dict):
     where, params = ["1=1"], []
-    # 案件一覧の既定は未発売（2026-11-09 修正依頼書 H04）。画面は _active を送る。発売済みは _launched、全件は _all
+    # 案件一覧の既定は「進行中」（2026-12-01 石原さん・ADR-171）。画面は _inprogress を送る。
+    # 未発売（保留・中止も含む）は _active、発売済みは _launched、全件は _all
     st = args.get("stage")
-    if st == "_active":
+    if st == "_inprogress":
+        where.append("stage IN (" + ",".join("?" * len(IN_PROGRESS)) + ")"); params += list(IN_PROGRESS)
+    elif st == "_active":
         where.append("stage NOT IN ('発売済','追跡中','評価完了')")
     elif st == "_launched":
         where.append("stage IN ('発売済','追跡中','評価完了')")

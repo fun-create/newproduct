@@ -2749,3 +2749,10 @@ regist/productbasic-ccGoods・-goodsSelection・-goodsOptionPriceBasic・-goodsO
 - **残り**: LOVOT 専用のアイデアリスト（依頼書の 1Qm6B1G7…）は十文字さんのアカウントから見えず、新規 LOVOT 7件のアイデアは取り込めていない。共有されたら取り込んで idea_id を結ぶ（採点済みの確認記録は先に入れた）
 - **どう確かめたか**: tests/test_gate_g1_material.py 2件（G1_FLOWS を NOT_NEWMODEL に戻すと落ちる）
 
+## ADR-171 — 案件一覧の既定を「進行中」にする（FR-341・FR-245 を置き換え・2026-12-01）
+
+- **きっかけ**: 石原さんの要望（ChatWork 商品開発 12/1 16:55）。既定の「開発中」だけでは G3 前の案件（評価済・候補・年間プラン採択・コンセプト承認）が出ず、進行中の案件を見渡せない。「未発売の案件」は保留・中止まで混ざる
+- **何を→何に**: 既定のステージを「開発中」→ `_inprogress`（project.IN_PROGRESS＝評価済・候補・年間プラン採択・コンセプト承認・開発中・生産確定）。選択肢は ①進行中（既定）②開発中 ③未発売（_active・保留・中止も含む）④発売済み（_launched）⑤すべて（_all）＋個別のステージ。_active・_launched・_all の中身は変えていない。ダッシュボードの「開発中の案件」のリンクは従来どおり開発中だけの一覧へ（stage=開発中 を明示）
+- **取り消した決定**: FR-245（ADR-136 の「既定は開発中だけ」）
+- **どう確かめたか**: tests/test_project_inprogress.py 4件（IN_PROGRESS に保留を足すと2件落ちる）。全体 667 件 OK
+

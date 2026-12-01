@@ -738,7 +738,7 @@
       pc.appendChild(steps([
         { label: "アイデア", n: (pl.ideas || {}).total, sub: "採点済 " + (ib["採点済"] || 0) + "・起票 " + (ib["起票"] || 0) + "・候補 " + (ib["候補"] || 0), href: "#/ideas" },
         { label: "年間プランの枠（" + sl.fy + "年度）", n: sl.n === null ? "版なし" : sl.n, sub: sl.state ? sl.state + "・案件化 " + sl.converted : "版がまだありません", href: "#/plan" },
-        { label: "開発中の案件", n: pr.active, sub: "全 " + pr.total + " 件（発売済・中止を含む）", href: "#/projects" },
+        { label: "開発中の案件", n: pr.active, sub: "全 " + pr.total + " 件（発売済・中止を含む）", href: "#/projects?stage=" + encodeURIComponent("開発中") },
         { label: "発売済", n: pr.launched, sub: null }]));
       pc.appendChild(el("p", { "class": "np-sub", text: "つながりの記録: アイデアから起こした案件 " + ln.from_idea + " / " + ln.projects
         + "・枠から起こした案件 " + (ln.slot_converted === null ? "—" : ln.slot_converted) + " / " + (ln.slots === null ? "—" : ln.slots)
@@ -838,9 +838,9 @@
     loading();
     var q = hashQuery();
     var qs = [];
-    // 既定はステージ「開発中」だけ（2026-11-10 追加修正依頼書 4-2。11-09 H04 の「未発売」から変更）。
-    // 「未発売」（保留など開発中以外も含む）・発売済み・すべては「ステージ」で選ぶ。リンクで stage が付いていればそれを守る
-    var STAGE_DEFAULT = "開発中";
+    // 既定は「進行中」（評価済〜生産確定。2026-12-01 石原さん・ADR-171。11-10 の「開発中だけ」から変更）。
+    // 開発中だけ・未発売（保留・中止も含む）・発売済み・すべては「ステージ」で選ぶ。リンクで stage が付いていればそれを守る
+    var STAGE_DEFAULT = "_inprogress";
     // 検索窓（2026-11-12 石原さん）。語を入れたら、ステージを選んでいなければ全部の案件から探す
     var word = (q.get("q") || "").trim();
     var stageQ = q.get("stage") || (word ? "_all" : STAGE_DEFAULT);
@@ -865,10 +865,10 @@
         });
         return s;
       }
-      var ss = sel("stage", "ステージ", [{ code: "_active", label: "未発売の案件（開発中・保留などすべて）" },
+      var ss = sel("stage", "ステージ", [{ code: "開発中", label: "開発中" }, { code: "_active", label: "未発売の案件（保留・中止も含む全部）" },
         { code: "_launched", label: "発売済み（発売済・追跡中・評価完了）" }, { code: "_all", label: "すべての案件" }]
-        .concat(d.filters.stage.filter(function (s) { return (s.code || s) !== STAGE_DEFAULT; })), stageQ === STAGE_DEFAULT ? "" : stageQ);
-      ss.firstChild.textContent = word ? "すべての案件（検索のとき）" : "開発中（既定）";
+        .concat(d.filters.stage.filter(function (s) { return (s.code || s) !== "開発中"; })), stageQ === STAGE_DEFAULT ? "" : stageQ);
+      ss.firstChild.textContent = word ? "すべての案件（検索のとき）" : "進行中（既定）";
       if (word && !q.get("stage")) ss.value = "";
       f.appendChild(el("input", { type: "search", name: "q", value: word, placeholder: "案件名・ID で探す", "aria-label": "案件を探す（案件名・ID）", maxlength: "60" }));
       f.appendChild(ss);
@@ -887,7 +887,7 @@
       b.appendChild(f);
 
       if (word) b.appendChild(el("p", { "class": "np-sub", text: "「" + word + "」を含む案件を出しています（" + (q.get("stage") ? "選んだステージの中" : "すべてのステージ") + "）。" }));
-      else if (stageQ === STAGE_DEFAULT) b.appendChild(el("p", { "class": "np-sub", text: "ステージが「開発中」の案件だけを出しています。保留・発売済みなどは「ステージ」で「未発売の案件」「発売済み」「すべての案件」などを選びます。" }));
+      else if (stageQ === STAGE_DEFAULT) b.appendChild(el("p", { "class": "np-sub", text: "進行中の案件（評価済・候補・年間プラン採択・コンセプト承認・開発中・生産確定）を出しています。起票・保留・中止・発売済みは出していません。「ステージ」で「開発中」「未発売の案件」「発売済み」「すべての案件」などを選べます。" }));
       else if (stageQ === "_active") b.appendChild(el("p", { "class": "np-sub", text: "発売済みの案件は出していません（保留なども含めた未発売の案件）。" }));
       if (!d.rows.length && stageQ !== STAGE_DEFAULT) {
         b.appendChild(el("p", { "class": "np-note", text: "この条件の案件はありません。" }));
