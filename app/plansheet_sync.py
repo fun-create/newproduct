@@ -13,6 +13,13 @@
 - **AI への指示文（プロンプト）のセルは写さない。**写すとカルテを読む NP の AI に指示として渡る
 - 発売日・商品名・進捗のチェックは写さない（発売日は違えば「スプシと違う」と出すだけ）
 - テンプレートにもともと書いてある文字（plansheet_template.json）は「中身」と見なさない
+
+LOVOT の新商品追加準備シート（2026-12-03 石原さん・ADR-172）:
+- タブ名に番号が無い別の型（ニーズまとめ・資材の検討・決定・商品名・販売価格・目標設定・品質について…）。
+  「ニーズまとめ」があって「③ニーズまとめ」が無ければこの型として読む
+- 転記マップ（docs/plan_sheet/LOVOT見本→NPカルテ転記マップ_2026-12-03.md）の27項目のとおり。
+  コンセプト・競合は見本に欄が無いので写さない。チェックリスト・改訂履歴・商品タイプ定義は写さない
+- 上の「守ること」はそのまま。加えて、カルテで直してあって写さなかった欄は、スプシの値を残して画面で知らせる
 """
 from __future__ import annotations
 
@@ -29,6 +36,7 @@ STOP_STAGES = ("発売済", "追跡中", "中止", "保留")   # 毎朝の写し
 MIGRATED_BY = ("移行（準備シート）",)
 RAN_BY_DAILY = "daily"
 USER = "企画スプシ"                              # 履歴に出る名前
+KEPT_MAX = 4000                                  # 写さなかった欄のスプシの値は、画面で見せるためにこの長さまで残す
 
 # 読む範囲。**④資材は 13 行目まで**（14行目「①仕入れ候補リストの作成」から下にログイン情報が来る）
 RANGES = [
@@ -48,11 +56,27 @@ RANGES = [
     ("⑬サンプル検討", "A1:H30"),
     ("【LP依頼用】商品内容", "A1:H35"),
 ]
+# LOVOT の新商品追加準備シート（ADR-172）。**資材は 13 行目まで**（V2 の④と同じ作り）
+LOVOT_RANGES = [
+    ("チェックリスト・スケジュール", "A1:H40"),
+    ("ニーズまとめ", "A1:G40"),
+    ("資材の検討・決定", "A1:X13"),
+    ("商品名", "A1:D6"),
+    ("販売価格", "A1:Z300"),
+    ("目標設定", "A1:N25"),
+    ("品質について", "A1:H80"),
+    ("【LP依頼用】商品内容", "A1:H60"),
+]
+# LOVOT のタブ → 同じ作りの V2 のタブ（テンプレートの文字を引き継ぐ）
+LOVOT_ALIAS = {"ニーズまとめ": "③ニーズまとめ", "資材の検討・決定": "④資材の検討・決定", "商品名": "⑤商品名",
+               "販売価格": "⑨販売価格", "目標設定": "⑩目標設定", "品質について": "⑫品質について"}
+for _lt, _v2 in LOVOT_ALIAS.items():
+    TEMPLATE[_lt] = list(TEMPLATE.get(_v2, [])) + list(TEMPLATE.get(_lt, []))
 MANUAL_PREFIX = "マニュアル"
 MANUAL_RANGE = "A1:C200"
 
 PROMPT = re.compile(r"(claude\s+--|あなたには|あなたは|プロンプト|Power ?shell|【AIにまとめさせます】|AIに.*指示|コピペして)", re.I)
-PLACEHOLDER = re.compile(r"^(【[A-Z_]+】|・(\n・)*|差別化\d*を記入|商品名を入力|なぜその日に発売するかを記入|☜.*|↓.*|↑.*|#N/A|¥0|0|FALSE|TRUE)$")
+PLACEHOLDER = re.compile(r"^(【[A-Z_]+】|・(\n・)*|差別化\d*を記入|商品名を入力|なぜその日に発売するかを記入|☜.*|↓.*|↑.*|#N/A|#DIV/0!|¥0|0|0%|FALSE|TRUE)$")
 # 認証情報らしいセルは写さない（④資材の下以外にも書かれているかもしれないため・念のため）
 CRED = re.compile(r"(パスワード|ﾊﾟｽﾜｰﾄﾞ|password|passwd|\bPW\s*[:：]|ログインID|ログイン\s*ID|\bID\s*[:：]\s*\S+@|暗証)", re.I)
 FLOW = {"Web deco": "webdeco", "Webdeco": "webdeco", "名入れ": "meire", "フリーカット": "freecut"}
@@ -114,7 +138,7 @@ def _right(tab, rows, r, c, n=4) -> str:
     return " ｜ ".join(vals)
 
 
-def _block_text(tab, rows, start=0, end=None, cols=None, headings=True) -> str:
+def _block_text(tab, rows, start=0, end=None, cols=None, headings=True, only_content=False) -> str:
     """行をそのまま文に。テンプレートの見出しは、すぐ下に中身があるときだけ残す。"""
     end = len(rows) if end is None else min(end, len(rows))
     lines = []                        # (is_content, text)
@@ -126,6 +150,8 @@ def _block_text(tab, rows, start=0, end=None, cols=None, headings=True) -> str:
         if not cells:
             continue
         content = any(_is_content(tab, v) for v in cells)
+        if content and only_content:                  # 同じ行にあるテンプレートの記入例（資材の送料・支払方法など）は落とす
+            cells = [v for v in cells if _is_content(tab, v)]
         lines.append((content, " ｜ ".join(cells)))
     out = []
     for i, (content, text) in enumerate(lines):
@@ -256,14 +282,13 @@ def ex_concept(t: dict) -> str:
     return "\n".join(out).strip()
 
 
-def ex_material(t: dict) -> str:
+def ex_material(t: dict, tab: str = "④資材の検討・決定") -> str:
     """④決定した資材。**13 行目まで**を行のまま写す（見出しと中身の列がずれているスプシがあるため、列名は付け替えない）。"""
-    tab = "④資材の検討・決定"
     rows = (t.get(tab) or [])[:13]                  # **13 行目まで**（念のためここでも切る）
     h = _find(rows, lambda v: v == "資材名（社内）")
     if not h:
         return ""
-    body = _block_text(tab, rows, h[0] + 1, 13, cols=list(range(1, 17)), headings=False)   # 記入例の行は見出しにも残さない
+    body = _block_text(tab, rows, h[0] + 1, 13, cols=list(range(1, 17)), headings=False, only_content=True)   # 記入例は行ごと・セルごとに落とす
     if not body:
         return ""
     head = " ｜ ".join(v for v in (_cell(rows, h[0], c) for c in range(1, 17)) if v)
@@ -289,8 +314,7 @@ def ex_price(t: dict) -> str:
     return _block_text(tab, rows, f[0] + 2, (end[0] if end else f[0] + 10), cols=list(range(1, 15)))
 
 
-def ex_risk(t: dict) -> str:
-    tab = "⑨販売価格"
+def ex_risk(t: dict, tab: str = "⑨販売価格") -> str:
     rows = t.get(tab) or []
     f = _find(rows, lambda v: "思いがけないコスト" in v)
     if not f:
@@ -309,8 +333,7 @@ def ex_risk(t: dict) -> str:
     return "\n".join(out)
 
 
-def ex_goal(t: dict) -> str:
-    tab = "⑩目標設定"
+def ex_goal(t: dict, tab: str = "⑩目標設定") -> str:
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v == "目標売上\n（年間）" or v.startswith("目標売上"))
     if not f:
@@ -338,8 +361,7 @@ def ex_sample(t: dict) -> str:
     return _block_text(tab, rows, f[0] + 1, end[0] if end else f[0] + 8)
 
 
-def ex_name(t: dict) -> str:
-    tab = "⑤商品名"
+def ex_name(t: dict, tab: str = "⑤商品名") -> str:
     rows = t.get(tab) or []
     out = []
     f = _find(rows, lambda v: v.startswith("④決定した商品名"))
@@ -406,6 +428,232 @@ SECTIONS = [
 ]
 
 
+# ── LOVOT の新商品追加準備シート（ADR-172・転記マップ 27 項目） ─────────────────
+LOVOT_MARK = "ニーズまとめ"
+
+
+def is_lovot(tabs: dict) -> bool:
+    return LOVOT_MARK in tabs and "③ニーズまとめ" not in tabs
+
+
+def _labelled(tab, rows, head: str, n=2) -> str:
+    """見出し（前後の空白を除いて head で始まるセル）のすぐ下の中身。"""
+    f = _find(rows, lambda v, h=head: v.startswith(h))
+    return _below(tab, rows, f[0], f[1], n=n) if f else ""
+
+
+def exl_target(t: dict) -> str:                       # マップ 1
+    tab = "ニーズまとめ"
+    return _labelled(tab, t.get(tab) or [], "ターゲット")
+
+
+def exl_needs(t: dict) -> str:                        # マップ 2・3（ベネフィットは小見出しで末尾に）
+    tab = "ニーズまとめ"
+    rows = t.get(tab) or []
+    needs, ben = _labelled(tab, rows, "困りごと・ニーズ"), _labelled(tab, rows, "ベネフィット")
+    out = needs
+    if ben:
+        out = (out + "\n\n" if out else "") + "【ベネフィット】\n" + ben
+    return out.strip()
+
+
+def exl_diff(t: dict) -> str:                         # マップ 4。**1行1点**に分ける（3点に満たなくても写す。G3 の検査が見る）
+    tab = "ニーズまとめ"
+    v = _labelled(tab, t.get(tab) or [], "公式商品と差別化できるポイント")
+    pts = []
+    for line in v.split("\n"):
+        line = re.sub(r"^[\s・･\-‐−•*＊●○◆◇■□]+", "", line).strip()
+        if line:
+            pts.append(line)
+    return "\n".join(pts)
+
+
+def _price_table(t: dict):
+    """「販売価格」の表（見出し2段）。列の並びはスプシごとに違うので見出しの文字で読む。→ (列名の一覧, 行の一覧)"""
+    tab = "販売価格"
+    rows = t.get(tab) or []
+    h = _find(rows, lambda v: v == "商品の仕様")
+    if not h:
+        return tab, [], []
+    r0, cspec = h
+    width = max(len(rows[r0]), len(rows[r0 + 1]) if r0 + 1 < len(rows) else 0)
+    names = []
+    for c in range(width):
+        t1 = _cell(rows, r0, c).replace("\n", "")
+        t2 = _cell(rows, r0 + 1, c).replace("\n", "") if r0 + 1 < len(rows) else ""
+        names.append(t2 or t1 or "")
+    body = []
+    for r in range(r0 + 2, min(r0 + 12, len(rows))):
+        spec = _cell(rows, r, cspec)
+        if _cell(rows, r, 0).startswith("※"):
+            break
+        if not _is_content(tab, spec):
+            continue
+        body.append((spec, {names[c]: _cell(rows, r, c) for c in range(cspec + 1, width)
+                            if names[c] and _is_content(tab, _cell(rows, r, c))}))
+    return tab, names, body
+
+
+_COST = re.compile(r"^(原材料費|人件費|製造原価)")
+
+
+def exl_cost(t: dict) -> str:                         # マップ 8（メモ。実数は「原価・調達」）
+    _, _, body = _price_table(t)
+    out = []
+    for spec, cells in body:
+        parts = [f"{k}: {v}" for k, v in cells.items() if _COST.match(k) and "率" not in k]
+        if parts:
+            out.append(f"・{spec.replace(chr(10), ' ')}\n　" + " ｜ ".join(parts))
+    return "\n".join(out)
+
+
+def exl_price(t: dict) -> str:                        # マップ 9（決定売価・原価率・粗利・割引。メモ）
+    tab, _, body = _price_table(t)
+    out = []
+    for spec, cells in body:
+        parts = [f"{k}: {v}" for k, v in cells.items() if not (_COST.match(k) and "率" not in k)]
+        if parts:
+            out.append(f"・{spec.replace(chr(10), ' ')}\n　" + " ｜ ".join(parts))
+    rows = t.get(tab) or []
+    f = _find(rows, lambda v: v.startswith("※割引率が決定したら"))
+    if f:
+        picked = []
+        for rr in (f[0] + 1, f[0] + 2):
+            for c in range(f[1], f[1] + 6):
+                if _cell(rows, rr, c) == "TRUE":
+                    lab = next((x for x in (_cell(rows, rr - 1, c), _cell(rows, rr + 1, c), _cell(rows, rr, c + 1))
+                                if x and x not in ("TRUE", "FALSE") and not x.startswith("※")), "")
+                    picked.append(lab or f"{chr(65 + c)}列")
+        if picked:
+            out.append("割引率: " + "・".join(picked))
+    return "\n".join(out)
+
+
+def _quality_parts(t: dict):
+    tab = "品質について"
+    rows = t.get(tab) or []
+    start = _find(rows, lambda v: v.startswith("梱包方法の手順"))
+    stop = _find(rows, lambda v: v.startswith("保証について"))
+    s0 = start[0] if start else len(rows)
+    s1 = stop[0] if stop else len(rows)
+    return tab, rows, s0, s1
+
+
+def exl_quality(t: dict) -> str:                      # マップ 13（重さ・作成時の注意事項など。梱包の手順は生産方法へ）
+    tab, rows, s0, s1 = _quality_parts(t)
+    a = _block_text(tab, rows, 0, s0)
+    b = _block_text(tab, rows, s1, len(rows))
+    return "\n".join(x for x in (a, b) if x).strip()
+
+
+def exl_method(t: dict) -> str:                       # マップ 11（工程・手順）
+    tab, rows, s0, s1 = _quality_parts(t)
+    out = []
+    for r in range(s0, s1):
+        a = _cell(rows, r, 0)
+        rest = [v for v in (_cell(rows, r, c) for c in range(1, 8)) if _is_content(tab, v)]
+        if a.startswith("梱包方法の手順"):
+            out.append(("■ ", a))
+        elif rest:
+            out.append(("", (f"{a}: " if a else "") + " ｜ ".join(rest)))
+    lines = []
+    for i, (mark, text) in enumerate(out):
+        if mark:
+            if i + 1 < len(out) and not out[i + 1][0]:
+                lines.append(mark + text)
+        else:
+            lines.append(text)
+    return "\n".join(lines).strip()
+
+
+def _lp_pairs(t: dict, labels, exact: bool = True) -> list[str]:
+    """LP 依頼用タブで、見出しの下か右にある値を「見出し: 値」で集める。"""
+    tab = "【LP依頼用】商品内容"
+    rows = t.get(tab) or []
+    out = []
+    for lab in labels:
+        f = _find(rows, lambda v, lb=lab: v.rstrip("：:") == lb or (not exact and v.startswith(lb)))
+        if not f:
+            continue
+        v = _cell(rows, f[0] + 1, f[1])
+        if not _is_content(tab, v):
+            v = _cell(rows, f[0], f[1] + 1)
+        if _is_content(tab, v) and not v.startswith("※"):
+            out.append(f"{_cell(rows, f[0], f[1]).rstrip('：:')}: {v}")
+    return out
+
+
+def exl_lp(t: dict) -> str:                           # マップ 18（1枠にまとめる）
+    tab = "【LP依頼用】商品内容"
+    rows = t.get(tab) or []
+    out = _lp_pairs(t, ("商品", "商品タイプ", "ページの希望納期"))
+    f = _find(rows, lambda v: v == "発売事前の伝票出し有無")
+    if f and _cell(rows, f[0] + 1, f[1]) and not PLACEHOLDER.match(_cell(rows, f[0] + 1, f[1])):
+        out.append(f"発売事前の伝票出し有無: {_cell(rows, f[0] + 1, f[1])}")   # 選択肢の値（テンプレートの既定と同じ文字でも選んだ値）
+    h = _find(rows, lambda v: v == "バリエーション名")
+    if h:
+        r0, c0 = h
+        head = [_cell(rows, r0, c) for c in range(c0, c0 + 8)]
+        for r in range(r0 + 1, min(r0 + 12, len(rows))):
+            name = _cell(rows, r, c0)
+            if name.startswith("↑") or name.startswith("ターゲット"):
+                break
+            vals = [(head[i], _cell(rows, r, c0 + i)) for i in range(1, 8)]
+            vals = [(k, v) for k, v in vals if k and _is_content(tab, v)]
+            if _is_content(tab, name) or vals:
+                out.append("・" + (name.replace("\n", " ") if _is_content(tab, name) else "（バリエーション名なし）")
+                           + "".join(f" ｜ {k}: {v}" for k, v in vals))
+    out += _lp_pairs(t, ("クーポン", "シミュレーションURL", "ホワイト背景ID", "アイテムID"))
+    return "\n".join(out)
+
+
+def exl_channel(t: dict) -> str:                      # マップ 19（本店・モール別の記述があれば）
+    v = ex_lp(t)                                      # V2 と同じ「出品店舗」「導線」の表があれば使う
+    return "\n".join(x for x in v.split("\n") if x.startswith("出品店舗") or x.startswith("導線"))
+
+
+def exl_testorder(t: dict) -> str:                    # マップ 20
+    tab = "【LP依頼用】商品内容"
+    rows = t.get(tab) or []
+    f = _find(rows, lambda v: v == "発売事前の伝票出し有無")
+    if not f:
+        return ""
+    v = _cell(rows, f[0] + 1, f[1])
+    if not v.startswith("有"):
+        return ""
+    return (f"発売事前の伝票出し: {v}\n"
+            "・商品登録したら、受注さんにテスト注文を依頼する\n・pdf 伝票が要るか要らないかも受注さんに伝える")
+
+
+def exl_data(t: dict) -> str:                         # マップ 14
+    return "\n".join(_lp_pairs(t, ("推奨解像度", "最低mm", "最低px", "最低解像度"), exact=False))
+
+
+def exl_compat(t: dict) -> str:                       # マップ 15
+    return "\n".join(_lp_pairs(t, ("対応機種", "対応確認", "対応端末", "対応サイズ"), exact=False))
+
+
+def exl_sample(t: dict) -> str:                       # マップ 12（該当の記述から拾う）
+    out = []
+    for tab in ("資材の検討・決定", "品質について", "【LP依頼用】商品内容"):
+        for row in t.get(tab) or []:
+            for v in row:
+                v = _clean(v)
+                if re.search(r"サンプル|試作", v) and _is_content(tab, v) and v not in out:
+                    out.append(v)
+    return "\n".join("・" + v.replace("\n", " ") for v in out)
+
+
+LOVOT_SECTIONS = [
+    ("C.target", exl_target), ("C.needs", exl_needs), ("C.diff", exl_diff),
+    ("D.material", lambda t: ex_material(t, "資材の検討・決定")), ("D.cost", exl_cost), ("D.price", exl_price),
+    ("D.goal", lambda t: ex_goal(t, "目標設定")),
+    ("E.method", exl_method), ("E.sample", exl_sample), ("E.quality", exl_quality),
+    ("E.data", exl_data), ("E.compat", exl_compat), ("E.risk", lambda t: ex_risk(t, "販売価格")),
+    ("F.name", lambda t: ex_name(t, "商品名")), ("F.lp", exl_lp), ("F.channel", exl_channel), ("F.testorder", exl_testorder),
+]
+
+
 def extract(tabs: dict, manual_tabs: dict) -> dict:
     """読んだタブ → {欄: 値}。値が空の欄は入れない（カルテを消さない）。"""
     out = {}
@@ -416,12 +664,13 @@ def extract(tabs: dict, manual_tabs: dict) -> dict:
         out["project:occasion"] = h["occasion"]
     if h.get("flow_raw") in FLOW:
         out["project:flow_type"] = FLOW[h["flow_raw"]]
-    for key, fn in SECTIONS:
+    lovot = is_lovot(tabs)
+    for key, fn in (LOVOT_SECTIONS if lovot else SECTIONS):
         v = fn(tabs)
         if v:
             out["section:" + key] = v
     m = ex_method(manual_tabs)
-    if m:
+    if m:                                             # 「マニュアル」のタブがあれば、そちらを生産方法の正とする
         out["section:E.method"] = m
     out["_launch_raw"] = h.get("launch_raw") or ""
     return out
@@ -430,7 +679,8 @@ def extract(tabs: dict, manual_tabs: dict) -> dict:
 def read(sid: str) -> tuple[str, dict, dict]:
     """スプシを1回で読む（タブ名の取得＋値の一括取得の2回の呼び出し）。"""
     titles = gsheet.sheet_titles(sid)
-    want = [(tab, rg) for tab, rg in RANGES if tab in titles]
+    lovot = LOVOT_MARK in titles and "③ニーズまとめ" not in titles
+    want = [(tab, rg) for tab, rg in (LOVOT_RANGES if lovot else RANGES) if tab in titles]
     manual = [t for t in titles if t.strip().startswith(MANUAL_PREFIX)]
     if "チェックリスト・スケジュール" not in titles:
         raise ValueError("企画スプシのテンプレート（チェックリスト・スケジュールのタブ）ではないため、写していません")
@@ -471,7 +721,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
         raise LookupError("案件がありません")
     sid = _sid(p["plan_sheet_url"])
     now = store.now_s()
-    res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": []}
+    res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": [], "kept_values": {}}
     try:
         if not sid:
             raise ValueError("企画スプシの URL が入っていません")
@@ -496,9 +746,11 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
         if field == "project:flow_type":
             if cur:                                     # 開発タイプは空のときだけ
                 res["kept"].append(field)
+                res["kept_values"][field] = new[:KEPT_MAX]
                 continue
         elif (cur or "").strip() and prev.get(field) != _digest(cur) and not _migrated(pid, field):
             res["kept"].append(field)                   # NP で手で直した（または写す前から入っていた）
+            res["kept_values"][field] = new[:KEPT_MAX]  # スプシの値を残して画面で知らせる（石原さん 12/3）
             continue
         writes.append((field, new))
     res["written"] = [f for f, _ in writes]
@@ -528,7 +780,7 @@ def _log(pid, ran_by, now, res):
     with store.tx() as c:
         c.execute("INSERT INTO plan_sheet_run (project_id,ran_at,ran_by,ok,title,message,detail) VALUES (?,?,?,?,?,?,?)",
                   (pid, now, ran_by, 1 if res.get("ok") else 0, res.get("title"), res.get("message"),
-                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes")}, ensure_ascii=False)))
+                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values")}, ensure_ascii=False)))
 
 
 def label(field: str) -> str:
@@ -551,6 +803,8 @@ def last_run(pid: str) -> dict | None:
     det = json.loads(d.pop("detail") or "{}")
     d.update({k: [label(f) if ":" in f else f for f in det.get(k, [])] for k in ("written", "kept", "same")})
     d["notes"] = det.get("notes", [])
+    # カルテで直してあって写さなかった欄 = スプシと違う欄（石原さん 12/3）。スプシの値も出す
+    d["differs"] = [{"field": label(f), "sheet": (det.get("kept_values") or {}).get(f)} for f in det.get("kept", [])]
     return d
 
 

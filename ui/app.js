@@ -1003,12 +1003,22 @@
       var t = "最後に取り込んだ: " + x.ran_at + "（" + (x.ran_by === "daily" ? "毎朝" : x.ran_by) + "）";
       if (!x.ok) return t + "。読めませんでした: " + (x.message || "");
       t += "。写した " + (x.written.length ? x.written.join("・") : "なし");
-      if (x.kept.length) t += "／NP で直してあるので写さなかった " + x.kept.join("・");
       return t;
     }
     var st = el("span", { role: "status", text: said(r) });
     w.appendChild(st);
     (r && r.notes || []).forEach(function (n) { w.appendChild(el("div", { "class": "np-warn", text: n })); });
+    // カルテで直してあって写さなかった欄 = スプシと違う欄（石原さん 12/3）。スプシの値を開いて見られる
+    var df = (r && r.ok && r.differs) || [];
+    if (df.length) {
+      var box = el("div", { "class": "np-warn" }, [txt("スプシと違う欄があります（カルテで直してあるので、上書きしていません）: " + df.map(function (d) { return d.field; }).join("・"))]);
+      df.forEach(function (d) {
+        if (!d.sheet) return;
+        box.appendChild(el("details", null, [el("summary", { text: d.field + " のスプシの内容を見る" }),
+          el("pre", { "class": "np-pre", text: d.sheet })]));
+      });
+      w.appendChild(box);
+    }
     if (h.editable) {
       var bt = el("button", { type: "button", "class": "np-btn np-btn-sm", text: "スプシから取り込む" });
       bt.addEventListener("click", function () {
