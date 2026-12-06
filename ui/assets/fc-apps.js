@@ -1,6 +1,6 @@
 /* ============================================================================
    FUN-CREATE 社内アプリ共通「アプリ一覧」  fc-apps.js
-   版: 2026-12-06   正本: calendar-for-fun-create/ui/fc-apps.js（カレンダーが持つ）
+   版: 2026-12-06b  正本: calendar-for-fun-create/ui/fc-apps.js（カレンダーが持つ）
    依存: なし（外部CDN・ビルド手順を使わない）。色は app-shell.css の --fca-* だけ
 
    ■ 何をするか
@@ -136,12 +136,16 @@
     document.body.appendChild(p);
     S.pop = p;
     draw();
-    // **stopPropagation を外さない。** 外すと同じクリックが下の「外を押したら閉じる」に届き、
-    // 開いた瞬間に閉じる（カレンダーで実測。☰ から開いても何も出なかった）
-    b.addEventListener("click", function (e) { e.stopPropagation(); open(); });
+    // **印のクリックを止めない（stopPropagation しない）。** 止めると、そのアプリ自身の
+    // 「外を押したら閉じる」メニューに届かず、一覧とメニューが同時に開く（Auto GROWTH の
+    // 利用者メニューで実測・2026-12-06 十文字さん指摘）。
+    b.addEventListener("click", function () { open(); });
+    // **「外を押したら閉じる」は捕捉（capture）で聞く。** 泡（bubble）で聞くと、他のボタンが
+    // stopPropagation したクリック（Auto GROWTH の利用者メニュー）が届かず、一覧が閉じない。
+    // 捕捉なら開く処理より先に走るので、☰ の項目から開いた同じクリックで閉じることもない
     document.addEventListener("click", function (e) {
       if (!S.pop.hidden && !S.pop.contains(e.target) && !S.btn.contains(e.target)) open(false);
-    });
+    }, true);
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !S.pop.hidden) { open(false); S.btn.focus(); }
     });
@@ -164,7 +168,7 @@
   window.FCApps = {
     mount: mount,
     set: set,
-    // ☰ の中の項目などから開くとき。**呼ぶ側のクリックは stopPropagation すること**
+    // ☰ の中の項目などから開くとき（「外を押したら閉じる」は捕捉で先に走るので、止めなくてよい）
     open: function (anchor) { open(true, anchor); },
     close: function () { open(false); }
   };
