@@ -12,6 +12,8 @@
 <title>NEW PRODUCT</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="/assets/app-shell.css?v={V}">
+<!-- アプリ一覧の部品（正本はカレンダー・写した先で直さない）。app-shell.css の後・アプリ固有CSS の前 -->
+<link rel="stylesheet" href="/assets/fc-apps.css?v={V}">
 <!-- アプリ固有CSS は共通CSS の**後**に読む（app-shell.css の「読み込み順」の約束） -->
 <link rel="stylesheet" href="/assets/np.css?v={V}">
 <link rel="icon" href="/assets/favicon.ico?v={V}" sizes="any">
@@ -42,10 +44,12 @@
   <div class="fca-who">
     <!-- 操作マニュアルを別のタブで（2026-10-23 十文字さん依頼・FR-215）。いつも同じタブ（np-manual）に開き、行き先は app.js がいまの画面の節にする -->
     <!-- やること（2026-11-09・ADR-133）。アプリが数えた件数。押すと一覧 -->
-    <a id="np-todo" href="#/todo" title="やること: いまやること・事前の準備"><span aria-hidden="true">📌</span> やること <span id="np-todo-n" class="np-todo-n"></span></a>
+    <a id="np-todo" href="#/todo" title="やること: いまやること・事前の準備"><span aria-hidden="true">📌</span> <span class="np-todo-t">やること</span> <span id="np-todo-n" class="np-todo-n"></span></a>
     <a id="np-help" href="/#/manual" target="np-manual" rel="noopener" title="使い方: 操作マニュアルを別のタブで開きます（いまの画面の説明へ）"><span class="np-help-q" aria-hidden="true">？</span><span class="np-help-t">使い方 ↗</span></a>
     <!-- 設定は右端へ（2026-11-09 十文字さん: 改善要望を帯に出すため。帯は7つまで） -->
     <a id="np-settings" href="#/settings" title="設定">設定</a>
+    <!-- アプリ一覧（2026-12-06・FR-344）。中は空でよい（9つの点は fc-apps.js が入れる）。押すと本人が使えるアプリが並ぶ -->
+    <button type="button" id="fc-apps-btn" class="fcapps-btn"></button>
     <span class="fca-user">{USER}</span>
     <a href="/logout">ログアウト</a>
   </div>
@@ -79,5 +83,7 @@
 </main>
 
 <script src="/app.js?v={V}"></script>
+<script src="/assets/fc-apps.js?v={V}"></script>
+<script>FCApps.mount({ button: "#fc-apps-btn", src: "/api/my-apps" });</script>
 </body>
 </html>

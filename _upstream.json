@@ -14,5 +14,16 @@
       "CSRF_HEADER: X-KEIEI-CSRF -> X-NEWPRODUCT-CSRF"
     ]
   },
-  "upstream_commit": "e28ef46"
+  "upstream_commit": "e28ef46",
+  "fc_apps": {
+    "_note": "帯のアプリ一覧の部品（2026-12-06・FR-344）。正本はカレンダー。**写した先で直さない**（直したいときはカレンダーのセッションへ）。tests/test_fc_apps.py が指紋を突き合わせる",
+    "upstream": "/opt/calfc/ui/",
+    "upstream_origin": "calendar-for-fun-create ui/（ca618c5）",
+    "upstream_commit": "ca618c5",
+    "taken_at": "2026-12-06",
+    "files": {
+      "ui/assets/fc-apps.js": "01a011ac377347e6b23112b0fd438e3d50caf8bda491cfe2eb6fac300bec0f72",
+      "ui/assets/fc-apps.css": "29e7783561016048d3e8b3a4e4f65278c92d818715af9cd29b89ffee38439345"
+    }
+  }
 }

@@ -51,6 +51,7 @@ from app import ai_score as ai_m  # noqa: E402
 from app import ai_name as ai_name_m  # noqa: E402
 from app import ai_draft as ai_draft_m  # noqa: E402
 from app import calfc_tasks as calfc_tasks_m  # noqa: E402
+from app import myapps as myapps_m  # noqa: E402
 from app import calibrate as calibrate_m  # noqa: E402
 from app import device as device_m  # noqa: E402
 from app import ai_web as ai_web_m  # noqa: E402
@@ -557,6 +558,10 @@ class H(BaseHTTPRequestHandler):
                 "session_choices": [[k, auth.SESSION_LABELS.get(k, k)] for k in auth.SESSION_CHOICES],
                 "session_default": auth.SESSION_DEFAULT,
             })
+        # 帯の「アプリ一覧」（FR-344・ADR-173）。**一覧はカレンダーが作る。ここは中継だけ。**
+        # 本人のIDはセッションから（要求に載せさせない）。つながらないときも 200 で error を返す
+        if parts == ["my-apps"] and method == "GET":
+            return self.sendj(200, myapps_m.fetch(uid))
         # ログインを保つ長さを変える。値は auth.SESSION_CHOICES の鍵だけ（任意の秒数を受けない）。
         # **いまのログインにもすぐ効く**（auth.set_session_keep が生きているセッションも直す）。本人の設定なので誰でも変えられる
         if parts == ["me", "session-keep"] and method == "POST":

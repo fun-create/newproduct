@@ -601,3 +601,15 @@ label.np-block { display: block; margin: .3rem 0; }
 /* タスクの「直す」欄は押した行の下に表の幅いっぱいで開く（2026-11-27 石原さんの修正依頼・FR-337）。折り返して右端を切らない */
 tr.np-edit-row > td.np-edit-cell { white-space: normal; }
 td.np-edit-cell p.np-inline { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin: .2rem 0; }
+
+/* 帯の右側を狭い画面でも1行に（2026-12-06・アプリ一覧の印を足したとき・FR-344）。
+   実測（中身の幅の合計）: 360px で 368px → 帯の右側に入る 322px を超え、「設/定」「ログア/ウト」と字の途中で折れていた
+   （印を足す前から 360px では折れていた）。420px 以下では: 字を折らない・間を詰める・「やること」は 📌 と件数だけ
+   （語は読み上げに残す）・名前だけ縮めて末尾を … にする。**アプリ一覧の部品（fc-apps.css）は直さない** */
+@media (max-width: 420px) {
+  .fca-who { gap: .35rem; min-width: 0; }
+  .fca-who > * { white-space: nowrap; flex: none; }
+  .fca-who a { padding: .5rem .35rem; }
+  #np-todo .np-todo-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .fca-who .fca-user { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+}

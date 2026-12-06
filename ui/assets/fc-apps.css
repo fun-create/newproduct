@@ -1,0 +1,41 @@
+/* ============================================================================
+   FUN-CREATE 社内アプリ共通「アプリ一覧」  fc-apps.css
+   版: 2026-12-06   正本: calendar-for-fun-create/ui/fc-apps.css（カレンダーが持つ）
+   読み込み順: app-shell.css → fc-apps.css → アプリ固有CSS
+
+   ■ 色は app-shell.css の --fca-* だけで書く（ライト・ダーク・端末追従は向こうが持つ。
+     ここにダークの値を書かない —— 書くと3か所目になり、片方だけ直る）
+   ■ 接頭辞は .fcapps- だけ。既存アプリのクラスに触れない
+   ■ 写した先で直さない。印（ボタン）の大きさを詰めるのは、各アプリの CSS で
+   ========================================================================== */
+
+/* 帯の上の印（9つの点）。帯は紺なので白で描く。中の SVG は fc-apps.js が入れる */
+.fcapps-btn{display:inline-flex;align-items:center;justify-content:center;line-height:0;
+  min-width:28px;min-height:28px;padding:5px 6px;border-radius:8px;cursor:pointer;
+  color:#fff;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.10)}
+.fcapps-btn:hover{background:rgba(255,255,255,.18)}
+.fcapps-btn[aria-expanded="true"]{background:rgba(255,255,255,.24)}
+.fcapps-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* 一覧。位置は fc-apps.js が印の真下に合わせる（帯の作りがアプリごとに違うため fixed） */
+.fcapps-pop{position:fixed;z-index:1000;width:min(340px, calc(100vw - 20px));
+  max-height:calc(100vh - 80px);overflow:auto;box-sizing:border-box;padding:12px;
+  background:var(--fca-card, #fff);color:var(--fca-ink, #172330);
+  border:1px solid var(--fca-line, #D7DFE8);border-radius:14px;
+  box-shadow:0 10px 30px rgba(16,24,40,.22);text-align:left}
+/* **`hidden` で出し入れする。display を書いた要素は [hidden] に負けるので明示する** */
+.fcapps-pop[hidden]{display:none}
+.fcapps-grid{display:grid;grid-template-columns:repeat(3, 1fr);gap:4px}
+.fcapps-it{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px 8px;
+  border-radius:10px;color:var(--fca-ink, #172330);text-decoration:none;text-align:center}
+.fcapps-it:hover, .fcapps-it:focus-visible{background:rgba(127,127,127,.14);outline:none}
+.fcapps-ic{width:44px;height:44px;border-radius:10px;display:block;flex:none;
+  box-shadow:0 0 0 1px var(--fca-line, #D7DFE8)}
+/* 絵が無い・読めないときの文字のタイル（各アプリのアイコンと同じ「2文字」の形） */
+.fcapps-mk{display:flex;align-items:center;justify-content:center;
+  background:var(--fca-bg, #F5F6FA);color:var(--fca-ink, #172330);
+  font-weight:800;font-size:15px;letter-spacing:.02em}
+.fcapps-lb{font-size:11.5px;line-height:1.35;word-break:keep-all;overflow-wrap:anywhere}
+.fcapps-q{color:var(--fca-muted, #526173);margin-left:1px}
+.fcapps-note{margin:8px 2px 0;font-size:11.5px;line-height:1.6;color:var(--fca-muted, #526173);
+  white-space:pre-line}
