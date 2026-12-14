@@ -43,8 +43,8 @@ class RolesSplit(unittest.TestCase):
             c.execute("INSERT INTO approval_member (role_code,user_id) VALUES ('admin','chieko'),('admin','yoko')")
         pid = project.create("u", expand=False, internal_name="x")["id"]
         with store.tx() as c:
-            c.execute("INSERT INTO task (project_id,seq,title,role,status,due_on) VALUES (?,1,'石原さんの仕事','admin','未着手','2026-10-24')", (pid,))
-            c.execute("INSERT INTO task (project_id,seq,title,role,status,due_on) VALUES (?,2,'メンバーの仕事','member','未着手','2026-10-24')", (pid,))
+            c.execute("INSERT INTO task (project_id,seq,title,role,status,due_on) VALUES (?,1,'石原さんの仕事','admin','未着手','2026-10-23')", (pid,))
+            c.execute("INSERT INTO task (project_id,seq,title,role,status,due_on) VALUES (?,2,'メンバーの仕事','member','未着手','2026-10-23')", (pid,))
 
     def tearDown(self):
         import auth
@@ -58,9 +58,9 @@ class RolesSplit(unittest.TestCase):
                 pass
 
     def test_my_work_uses_task_roles_only(self):
-        mine = [t["title"] for t in self.task.dashboard("yoko")["my"]["tasks"]]
+        mine = [t["title"] for t in self.task.dashboard("yoko")["my"]["today"]]
         self.assertEqual(mine, ["メンバーの仕事"], "承認の資格（管理者）で管理者のタスクは増えない")
-        self.assertEqual([t["title"] for t in self.task.dashboard("chieko")["my"]["tasks"]], ["石原さんの仕事"])
+        self.assertEqual([t["title"] for t in self.task.dashboard("chieko")["my"]["today"]], ["石原さんの仕事"])
         self.assertIn("admin", self.gate.roles_of("yoko"), "権限は担当区分と承認の和")
         self.assertEqual(self.gate.task_roles_of("yoko"), ["member"])
         self.assertTrue(self.gate.can_approve("yoko", "G5"), "増地さんは G5 を承認できる")

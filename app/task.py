@@ -146,15 +146,17 @@ def listing(when: str = DEFAULT_WHEN, tab: str = "project",
             "FROM task t LEFT JOIN role r ON r.code=t.role "
             "LEFT JOIN project p ON p.id=t.project_id "
             f"WHERE {sql}{_shown('t.')}{extra} "
-            # **期限なしは最後にまとめる。**混ぜない（画面設計 3-10）
-            "ORDER BY (t.due_on IS NULL), t.due_on, r.sort, p.launch_date",
+            # 案件ごとにまとめ、発売日の近い案件から（2026-12-11 石原さんの依頼 ①・FR-345）。
+            # 発売日の無い案件・案件に紐づかないタスクは最後。案件の中は期限の近い順で、**期限なしは案件の中の最後**
+            "ORDER BY (p.launch_date IS NULL), p.launch_date, (t.project_id IS NULL), t.project_id, "
+            "(t.due_on IS NULL), t.due_on, r.sort, t.seq",
             pr + ep)
         from . import project as _p
         rows = [{
             "id": r["id"], "kind": "task", "status": r["status"],
             "due_on": r["due_on"], "start_on": r["start_on"],
             "project_id": r["project_id"],
-            "project": _p.display_name(dict(r)),
+            "project": _p.display_name(dict(r)), "launch_date": r["launch_date"],
             "title": r["title"], "role": r["role"],
             "role_label": r["role_label"] or "—",
             "role_external": bool(r["role_external"]),
@@ -210,7 +212,9 @@ def listing(when: str = DEFAULT_WHEN, tab: str = "project",
         "template_totals": template_totals(),
         "notes": [
             "既定は「期限切れ＋今日」です。今日だけにすると期限切れが見えません。",
-            "期限なしは最後にまとめています。期限のある行と混ぜません。",
+            ("案件ごとにまとめ、発売日の近い案件から並べています。案件の中は期限の近い順で、期限なしは案件の中の最後です。"
+             "発売日の決まっていない案件と、案件に紐づいていないタスクは一番下です。") if tab == "project"
+            else "期限なしは最後にまとめています。期限のある行と混ぜません。",
             "工数は発売月ではなくタスク実施月に積みます（期限の月、無ければ開始の月）。",
             "出しているのは進捗が「未着手」「着手」のタスクだけです。完了・対象外・保留は案件の画面で見られます。",
         ],
@@ -531,6 +535,33 @@ def _newproduct_sales() -> dict:
             "app_counted": app_counted}
 
 
+def priority_key(o: dict) -> tuple:
+    """やる順（FR-347）。タスクの画面と同じ: 発売日の近い案件から → 案件に紐づかないもの → 案件外の仕事。
+    案件の中は期限の近い順（同じ日はタスクの順番）。"""
+    return (o.get("launch_date") is None, o.get("launch_date") or "", o.get("kind") != "task",
+            o.get("project_id") is None, o.get("project_id") or "",
+            o.get("due_on") is None, o.get("due_on") or "", o.get("seq") or 0, o.get("id") or o.get("work_id") or 0)
+
+
+def next_business_day(t: _dt.date, span: int = 14) -> str:
+    """t の翌日から数えて最初の営業日。**会社の営業日カレンダー（calfc）だけで決める。**土日を自分で足さない。
+    登録の外の日に当たったら calfc.NotConnected（分からない日を営業日と見なさない・schedule.business_days と同じ約束）。"""
+    from . import calfc
+    fr, to = t + _dt.timedelta(days=1), t + _dt.timedelta(days=span)
+    doc = calfc.fetch(fr.isoformat(), to.isoformat())
+    closed = set(doc.get("closed") or [])
+    covered = list(doc.get("covered") or [])
+    d = fr
+    while d <= to:
+        s = d.isoformat()
+        if not any(c.get("from", "") <= s <= c.get("to", "") for c in covered):
+            raise calfc.NotConnected(f"{s} がカレンダーアプリに登録されていないため、次の営業日が分かりません")
+        if s not in closed:
+            return s
+        d += _dt.timedelta(days=1)
+    raise calfc.NotConnected(f"{fr}〜{to} がすべて休みになっています。カレンダーアプリの登録を確かめてください")
+
+
 def dashboard(user_id: str) -> dict:
     """**1段目は「いま詰まっているもの」。**
 
@@ -576,37 +607,48 @@ def dashboard(user_id: str) -> dict:
     # **タスクは人ではなく業務ロールに付いている**（移行した 310 件はすべて担当者が空）ので、
     # 「自分の」＝ 自分が担当者のもの ＋ 担当の空いている自分の業務ロールのもの（_mine_cond）。期限切れ（未完）と、7日先まで
     # 2026-10-18: 案件外の仕事（繰り返しの仕事から起きたものを含む）も入れる。入れないと 11/9 から毎朝ここだけ見る人が落とす
-    my_tasks, my_n = [], 0
-    my_counts = {"overdue": None, "today": None, "next7": None}
+    # 2026-12-14 石原さんの依頼（FR-347）: 「今日やること」（期限切れの未完を含む）と「次の営業日にやること」を、
+    # 5件で切らずに全件・順位つきで。**絞り込みはタスクの画面と同じ**（_shown: 未着手・着手だけ・保留中の案件は出さない）。
+    # 並びはタスクの画面と同じ（発売日の近い案件から、案件の中は期限の近い順）
+    my_today, my_next, next_day, next_why = [], [], None, ""
+    my_counts = {"overdue": None, "today": None, "next7": None, "none": None}
     if user_id:
         mc, cp = _mine_cond(user_id, my_task_roles)
-        until = (t + _dt.timedelta(days=7)).isoformat()
-        open_ = "status NOT IN ('完了','対象外')"
-        where = f"{open_} AND due_on IS NOT NULL AND due_on <= ? AND {mc}"
-        my_n = (store.val(f"SELECT COUNT(*) FROM task WHERE {where}", [until] + cp, 0)
-                + store.val(f"SELECT COUNT(*) FROM work_item WHERE {where}", [until] + cp, 0))
-        rows = []
         tmc, _ = _mine_cond(user_id, my_task_roles, "t.")
-        for r in store.q(f"SELECT t.*, p.cat1, p.cat2, p.cat3, p.size, p.internal_name FROM task t "
-                         f"LEFT JOIN project p ON p.id=t.project_id WHERE t.status NOT IN ('完了','対象外') "
-                         f"AND t.due_on IS NOT NULL AND t.due_on <= ? AND {tmc} "
-                         f"ORDER BY t.due_on, t.project_id, t.seq LIMIT 12", [until] + cp):
-            rows.append(({"project_id": r["project_id"], "product": _p.display_name(dict(r)), "kind": "task", "id": r["id"],
-                          "seq": r["seq"], "title": r["title"], "due_on": r["due_on"]}, r))
-        for r in store.q(f"SELECT * FROM work_item WHERE {where} ORDER BY due_on, id LIMIT 12", [until] + cp):
-            rows.append(({"project_id": None, "product": "案件外の仕事", "kind": "work", "work_id": r["id"],
-                          "seq": None, "title": r["title"], "due_on": r["due_on"]}, r))
-        rows.sort(key=lambda x: (x[0]["due_on"], x[0]["kind"]))
-        for o, r in rows[:12]:
-            o.update({"status": r["status"], "overdue": r["due_on"] < t.isoformat(),
-                      "role_label": role_label.get(r["role"], r["role"] or "—"),
-                      "by": "担当" if r["assignee"] == user_id else "ロール"})
-            my_tasks.append(o)
+        until = (t + _dt.timedelta(days=7)).isoformat()
+        try:
+            next_day = next_business_day(t)
+        except Exception as e:                       # calfc.NotConnected など。**分からない日を営業日と見なさない**
+            next_day, next_why = None, str(e)
 
-        # **「自分のやること」と同じ数え方で数える**（2026-10-09 点検 1-4。下のカードは担当だけで 0 件と出ていた）
+        def _rows(cond: str, prm: list) -> list:
+            out = []
+            for r in store.q(f"SELECT t.*, p.cat1, p.cat2, p.cat3, p.size, p.internal_name, p.launch_date FROM task t "
+                             f"LEFT JOIN project p ON p.id=t.project_id WHERE {cond.replace('due_on', 't.due_on')}"
+                             f"{_shown('t.')} AND {tmc}", prm + cp):
+                out.append({"project_id": r["project_id"], "product": _p.display_name(dict(r)) if r["project_id"] else "—",
+                            "launch_date": r["launch_date"], "kind": "task", "id": r["id"], "seq": r["seq"],
+                            "title": r["title"], "due_on": r["due_on"], "status": r["status"],
+                            "role": r["role"], "assignee": r["assignee"]})
+            for r in store.q(f"SELECT * FROM work_item WHERE {cond}{_shown(project=False)} AND {mc}", prm + cp):
+                out.append({"project_id": None, "product": "案件外の仕事", "launch_date": None, "kind": "work",
+                            "work_id": r["id"], "seq": None, "title": r["title"], "due_on": r["due_on"],
+                            "status": r["status"], "role": r["role"], "assignee": r["assignee"]})
+            out.sort(key=priority_key)
+            for i, o in enumerate(out, 1):
+                o.update({"rank": i, "overdue": bool(o["due_on"] and o["due_on"] < t.isoformat()),
+                          "role_label": role_label.get(o["role"], o["role"] or "—"),
+                          "by": "担当" if o["assignee"] == user_id else "ロール"})
+            return out
+
+        my_today = _rows("due_on IS NOT NULL AND due_on <= ?", [t.isoformat()])
+        if next_day:
+            my_next = _rows("due_on = ?", [next_day])
+
+        # 件数は下に小さく残す。**一覧と同じ絞り込み**で数える（保留中の案件・保留の進捗は数えない）
         def _n(extra, prm):
-            return sum(store.val(f"SELECT COUNT(*) FROM {tb} WHERE {open_} AND {mc} AND {extra}", cp + prm, 0)
-                       for tb in ("task", "work_item"))
+            return (store.val(f"SELECT COUNT(*) FROM task WHERE {extra}{_shown()} AND {mc}", prm + cp, 0)
+                    + store.val(f"SELECT COUNT(*) FROM work_item WHERE {extra}{_shown(project=False)} AND {mc}", prm + cp, 0))
         my_counts = {"overdue": _n("due_on < ?", [t.isoformat()]),
                      "today": _n("due_on = ?", [t.isoformat()]),
                      "next7": _n("due_on > ? AND due_on <= ?", [t.isoformat(), until]),
@@ -618,7 +660,8 @@ def dashboard(user_id: str) -> dict:
         "pipeline": _pipeline(waiting_all=None, launched_no_gate=len(launched_no_gate)),
         "launch_outlook": _launch_outlook(),
         "newproduct_sales": _newproduct_sales(),
-        "my": {"tasks": my_tasks, "tasks_n": my_n, "gates": waiting[:10], "gates_n": len(waiting),
+        "my": {"today": my_today, "next": my_next, "next_day": next_day, "next_why": next_why,
+               "gates": waiting[:10], "gates_n": len(waiting),
                "counts": my_counts, "roles": [role_label.get(x, x) for x in sorted(my_task_roles)]},
         # ── 1段目: いま詰まっているもの ──
         "stuck": {

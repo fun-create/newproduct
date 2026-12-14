@@ -681,25 +681,31 @@
         ? "あなたが担当のタスクと、まだ担当のいない、あなたの業務ロール（" + my.roles.join("・") + "）のタスクです。案件外の仕事（繰り返しの仕事を含む）も入っています。"
         : "あなたに業務ロールが割り当てられていないため、担当者があなたのタスクだけを数えています（いまのタスクは業務ロールに付いています）。" }));
       var mcnt = my.counts || {};
-      mc.appendChild(kpiRow([
-        kpi("期限切れ", fmtNum(mcnt.overdue), "完了・対象外を除く", "#/tasks?when=overdue&mine=1", mcnt.overdue === null ? "未計測" : null,
-          { unit: "件", tone: mcnt.overdue > 0 ? "alert" : null, tag: "要対応" }),
-        kpi("今日が期限", fmtNum(mcnt.today), null, "#/tasks?when=today&mine=1", mcnt.today === null ? "未計測" : null,
-          { unit: "件", tone: mcnt.today > 0 ? "info" : null, tag: "今日" }),
-        kpi("7日以内", fmtNum(mcnt.next7), "明日から7日先まで", "#/tasks?when=next7&mine=1", mcnt.next7 === null ? "未計測" : null, { unit: "件" })]));
-      if (!my.tasks.length) mc.appendChild(el("p", { "class": "np-note", text: "7日先までにやるタスクはありません。" }));
-      else {
-        mc.appendChild(table(["期限", "タスク", "案件", "なぜ自分か"], my.tasks.slice(0, 5).map(function (t) {
-          return el("tr", { "data-tone": t.overdue ? "alert" : null }, [el("td", { "class": "np-nowrap" }, [txt(t.due_on), t.overdue ? overdueFlag(t.due_on, d.today) : null]),
+      // 今日やること・次の営業日にやること（2026-12-14 石原さんの依頼・FR-347）。5件で切らずに全件、やる順の番号つき。
+      // 並びはタスクの画面と同じ（発売日の近い案件から、案件の中は期限の近い順）。保留中の案件は出さない（タスクの画面と同じ絞り込み）
+      function myList(list, emptyText) {
+        if (!list.length) return el("p", { "class": "np-note", text: emptyText });
+        return table(["順", "期限", "タスク", "案件（発売日）", "なぜ自分か"], list.map(function (t) {
+          return el("tr", { "data-tone": t.overdue ? "alert" : null }, [
+            el("td", { "class": "np-num np-rank", text: String(t.rank) }),
+            el("td", { "class": "np-nowrap" }, [txt(t.due_on), t.overdue ? overdueFlag(t.due_on, d.today) : null]),
             el("td", { "class": "np-what" }, [el("a", { href: myTaskHref(t, d.today), text: t.title,
               title: "タスクの画面のこの行へ（進捗・期限はそこで変えます）" })]),
-            el("td", null, [t.project_id ? el("a", { href: "#/projects/" + t.project_id, text: t.product })
-              : t.kind === "work" ? el("a", { href: "#/tasks?when=next7&tab=work&mine=1", text: t.product }) : txt("—")]),
+            el("td", null, [t.project_id ? el("a", { href: "#/projects/" + t.project_id, text: t.product + (t.launch_date ? "（" + t.launch_date + "）" : "（発売日未定）") })
+              : t.kind === "work" ? el("a", { href: "#/tasks?when=all&tab=work&mine=1", text: t.product }) : txt("—")]),
             el("td", { text: t.by === "担当" ? "担当者" : t.role_label })]);
-        })));
-        mc.appendChild(btnRow([navBtn("#/tasks?when=all&mine=1", my.tasks_n > 5 ? "ほか " + (my.tasks_n - 5) + " 件も含めて、自分のタスクをすべて見る" : "自分のタスクをすべて見る"),
-          navBtn("#/tasks?when=all&tab=work&mine=1", "自分の案件外の仕事を見る", "sm")]));
+        }));
       }
+      mc.appendChild(el("h3", { text: "今日やること（" + d.today + "・" + my.today.length + " 件）" }));
+      mc.appendChild(el("p", { "class": "np-sub", text: "今日が期限のものと、期限を過ぎてまだ済んでいないものです。" }));
+      mc.appendChild(myList(my.today, "今日やることはありません。"));
+      mc.appendChild(el("h3", { text: "次の営業日にやること" + (my.next_day ? "（" + my.next_day + "・" + my.next.length + " 件）" : "") }));
+      mc.appendChild(my.next_day ? myList(my.next, "次の営業日（" + my.next_day + "）が期限のタスクはありません。")
+        : el("p", { "class": "np-warn", text: "次の営業日が分からないため出していません（" + (my.next_why || "カレンダーアプリにつながりません") + "）。" }));
+      mc.appendChild(btnRow([navBtn("#/tasks?when=all&mine=1", "自分のタスクをすべて見る"),
+        navBtn("#/tasks?when=all&tab=work&mine=1", "自分の案件外の仕事を見る", "sm")]));
+      mc.appendChild(el("p", { "class": "np-sub", text: "件数（タスクの画面と同じ絞り込み）: 期限切れ " + fmtNum(mcnt.overdue) + " 件・今日が期限 "
+        + fmtNum(mcnt.today) + " 件・明日から7日以内 " + fmtNum(mcnt.next7) + " 件" }));
       if (mcnt.none) mc.appendChild(el("p", { "class": "np-warn" }, [txt("期限の入っていない自分のタスクが " + mcnt.none + " 件あります。期限が無いと、ここにもカレンダーにも出ません。 "),
         navBtn("#/tasks?when=none&mine=1", "期限を入れる", "sm")]));
       if (my.gates_n) {
@@ -3544,9 +3550,22 @@
             text: "この期間のタスクはありません。（期限切れ " + d.overdue_total
               + " 件・期限なし " + d.no_due_total + " 件は別にあります）" }));
         } else {
-          var rows = [], sepDone = false;
+          var rows = [], sepDone = false, grp;
+          // 案件タスクは案件ごとにまとめる（2026-12-11 石原さんの依頼 ①・FR-345）。並びはサーバーが決める（発売日の近い案件から）。
+          // 見出しの行に案件名・発売日・件数。期限なしは案件の中の最後なので、全体の「ここから下は期限なし」は出さない
+          var grpN = {};
+          if (tab === "project") d.rows.forEach(function (t) { var k = t.project_id || ""; grpN[k] = (grpN[k] || 0) + 1; });
           d.rows.forEach(function (t) {
-            if (!t.due_on && !sepDone) {
+            if (tab === "project") {
+              var gk = t.project_id || "";
+              if (gk !== grp) {
+                grp = gk;
+                rows.push(el("tr", { "class": "np-grp" }, [el("th", { colspan: "7", scope: "colgroup" }, gk
+                  ? [el("a", { href: "#/projects/" + gk, text: t.project }),
+                     txt("（" + (t.launch_date ? "発売 " + t.launch_date : "発売日未定") + "・" + grpN[gk] + " 件）")]
+                  : [txt("案件に紐づいていないタスク（" + grpN[gk] + " 件）")])]));
+              }
+            } else if (!t.due_on && !sepDone) {
               sepDone = true;
               rows.push(el("tr", { "class": "np-sep" }, [
                 el("td", { colspan: "7", text: "ここから下は期限なし（" + d.no_due_total + "件）" })]));
@@ -6301,9 +6320,15 @@
         text: "枠がまだ1つもありません。下の「枠を足す」から始めます。" }));
       return box;
     }
+    // 終わった月（今月より前）は最初から閉じて出す。押せば開く（2026-12-11 石原さんの依頼 ②・FR-346）
+    var nowYm = new Date().getFullYear() + "-" + ("0" + (new Date().getMonth() + 1)).slice(-2);
+    var pastN = cur.months.filter(function (m) { return String(m.month).slice(0, 7) < nowYm; }).length;
+    if (pastN) box.appendChild(el("p", { "class": "np-sub", text: "終わった月（" + pastN + " か月）は閉じています。月の名前を押すと開きます。" }));
     cur.months.forEach(function (m) {
-      var s = el("section", { "class": "np-card" });
-      s.appendChild(el("h3", { text: m.month }));
+      var past = String(m.month).slice(0, 7) < nowYm;
+      var s = past ? el("details", { "class": "np-card np-plan-past" }) : el("section", { "class": "np-card" });
+      s.appendChild(past ? el("summary", null, [el("h3", { "class": "np-inline", text: m.month + "（終わった月・" + m.slots.length + " 枠）" })])
+        : el("h3", { text: m.month }));
       s.appendChild(el("p", { "class": "np-sub",
         text: "発売に数える " + m.launch_n + " 本 ／ 工数ポイント " + m.effort
               + " 点" + (m.effort_unknown

@@ -613,3 +613,10 @@ td.np-edit-cell p.np-inline { display: flex; flex-wrap: wrap; gap: .3rem; align-
   #np-todo .np-todo-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .fca-who .fca-user { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* タスク一覧の案件の見出しの行（FR-345）・年間プランの終わった月（FR-346）・ダッシュボードの順位（FR-347） */
+tr.np-grp > th { text-align: left; background: var(--fca-bg); border-top: 2px solid var(--fca-navy); padding: .45rem .5rem; font-weight: 700; }
+details.np-plan-past > summary { cursor: pointer; list-style-position: inside; }
+details.np-plan-past > summary h3.np-inline, h3.np-inline { display: inline; margin: 0; }
+details.np-plan-past:not([open]) { padding-bottom: .6rem; }
+td.np-rank { font-weight: 700; width: 2.5em; }
