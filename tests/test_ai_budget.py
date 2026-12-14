@@ -198,7 +198,8 @@ class TestScoringGate(Base):
         store.ex("UPDATE setting SET value='1' WHERE key='ai_scoring_enabled'")
         store.conn().commit()
         import sys
-        for k, v in (("LOGIN_FILE", "/nonexistent/.credentials.json"), ("CLAUDE_BIN", sys.executable)):
+        for k, v in (("LOGIN_FILE", "/nonexistent/.credentials.json"), ("TOKEN_FILE", "/nonexistent/claude-oauth.env"),
+                     ("CLAUDE_BIN", sys.executable)):
             self.addCleanup(setattr, ai_cli, k, getattr(ai_cli, k))
             setattr(ai_cli, k, v)
         st = ai_score.status()

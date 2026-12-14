@@ -5897,6 +5897,12 @@
         st.appendChild(el("p", { "class": "np-sub", text: n.label + (n.who ? "（" + n.who + "）" : "") + ": " + n.why }));
         if (n.how) st.appendChild(el("pre", { "class": "np-pre", text: n.how }));
       });
+      // 資格情報の種類と長期トークンの期限（ADR-175）。期限の30日前・トークン無しは注意を出す
+      if (a.preflight.label) st.appendChild(el("p", { "class": "np-sub", text: "資格情報: " + a.preflight.label }));
+      if (a.preflight.warn) {
+        st.appendChild(el("p", { "class": "np-warn", text: a.preflight.warn }));
+        if (a.preflight.how) st.appendChild(el("pre", { "class": "np-pre", text: a.preflight.how }));
+      }
       var bu = a.budget || {};
       if (bu.state === "ok" && bu.cap) st.appendChild(meter(bu.spent, bu.cap, { unit: "$", label: "AI予算の使用",
         valueText: "$" + bu.spent + " / 上限 $" + bu.cap, marks: [] }));

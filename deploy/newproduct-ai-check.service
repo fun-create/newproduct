@@ -1,0 +1,21 @@
+[Unit]
+Description=NEW PRODUCT AI の毎朝の点検（呼べるか・長期トークンの期限・ADR-175）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=newproduct
+Group=newproduct
+WorkingDirectory=/opt/newproduct
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/opt/newproduct
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/newproduct/tools/ai_check.py
+TimeoutStartSec=5min
+
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/opt/newproduct/data /opt/newproduct/logs

@@ -21,10 +21,14 @@ AI（claude）を呼ぶ土台（FR-74・2026-10-09 十文字さんの選択「�
 - HOME は `data/aihome`。本番は `ProtectSystem=strict` で、書けるのは data/ logs/ config/ だけ
   （`/opt/newproduct` を HOME にすると read-only で落ちる。手で `sudo -u` すると制限がかからず通るので気づけない）
 
-ログイン（1回だけ・十文字さんがサーバで行う。ブラウザが要る）:
+資格情報（2026-12-14 から・ADR-175）: **定額プランの長期トークン（`claude setup-token`・1年）を優先する。**
+`config/claude-oauth.env` の CLAUDE_CODE_OAUTH_TOKEN を claude に渡す。保存は deploy/set-claude-token.sh
+（値を画面に出さずに書く・発行日 ISSUED も残す）。期限の30日前から画面と毎朝の点検（tools/ai_check.py）で知らせる。
+トークンが無いとき・期限を過ぎたときは、従来の /login のログイン（data/aihome）を使う。
+**/login のログインは終了日があり、更新に失敗すると切れる**（11月と 2026-12-14 の2回、週次レポートが止まった）。
 
-    sudo -u newproduct HOME=/opt/newproduct/data/aihome claude
-    → /login
+    sudo -u newproduct HOME=/opt/newproduct/data/aihome claude setup-token     # トークンを作る（ブラウザが要る）
+    sudo -u newproduct /opt/newproduct/deploy/set-claude-token.sh              # 貼って保存（画面に出ない）
 """
 from __future__ import annotations
 
@@ -41,7 +45,55 @@ LOGIN_FILE = os.path.join(AI_HOME, ".claude", ".credentials.json")
 # claude の既定が変わっても勝手に別の版にならないようにする。実際に答えたモデルの正式名は返事から取って残す
 DEFAULT_MODEL = "claude-opus-5-5"
 TIMEOUT_SEC = int(os.environ.get("NEWPRODUCT_AI_TIMEOUT", "300"))
-LOGIN_HOW = f"sudo -u newproduct HOME={AI_HOME} claude   →  /login"
+TOKEN_FILE = os.environ.get("NEWPRODUCT_CLAUDE_TOKEN_FILE", os.path.join(BASE, "config", "claude-oauth.env"))
+TOKEN_DAYS = 365          # setup-token の有効期限（公式: one-year OAuth token）
+TOKEN_WARN_DAYS = 30      # この日数を切ったら画面と毎朝の点検で知らせる
+LOGIN_HOW = (f"sudo -u newproduct HOME={AI_HOME} claude setup-token\n"
+             f"sudo -u newproduct {BASE}/deploy/set-claude-token.sh")
+
+
+def _read_token() -> tuple[str, str]:
+    """(トークン, 発行日 YYYY-MM-DD)。無ければ ("", "")。**値はどこにも出さない**（ログ・画面・例外の文に入れない）。"""
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return "", ""
+    kv = {}
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        kv[k.strip()] = v.strip().strip('"').strip("'")
+    return kv.get("CLAUDE_CODE_OAUTH_TOKEN", ""), kv.get("ISSUED", "")
+
+
+def token_state(today=None) -> dict:
+    """長期トークンの状態。{"present", "issued", "expires", "days_left"}（発行日が読めなければ期限は None）。"""
+    import datetime as _dt
+    tok, issued = _read_token()
+    out = {"present": bool(tok), "issued": issued or None, "expires": None, "days_left": None}
+    if tok and issued:
+        try:
+            exp = _dt.date.fromisoformat(issued) + _dt.timedelta(days=TOKEN_DAYS)
+        except ValueError:
+            return out
+        if today is None:
+            ev = os.environ.get("NEWPRODUCT_TODAY")
+            today = _dt.date.fromisoformat(ev) if ev else _dt.date.today()
+        t = today
+        out.update(expires=exp.isoformat(), days_left=(exp - t).days)
+    return out
+
+
+def auth_env() -> dict:
+    """claude に渡す資格情報の環境変数。期限内の長期トークンがあればそれ、無ければ空（/login のログインに任せる）。"""
+    tok, _ = _read_token()
+    st = token_state()
+    if tok and (st["days_left"] is None or st["days_left"] > 0):
+        return {"CLAUDE_CODE_OAUTH_TOKEN": tok}
+    return {}
 
 
 def credential() -> dict:
@@ -49,11 +101,25 @@ def credential() -> dict:
     if not os.path.exists(CLAUDE_BIN):
         return {"ok": False, "kind": "no_cli", "label": "Claude Code が入っていません",
                 "why": f"{CLAUDE_BIN} がありません"}
+    st = token_state()
+    renew = (f"期限が近づいたら作り直してください（十文字さん・ブラウザが要ります）")
+    if st["present"] and (st["days_left"] is None or st["days_left"] > 0):
+        lab = "定額プランの長期トークン" + (f"（期限 {st['expires']}・あと {st['days_left']} 日）" if st["expires"] else "（発行日が分からないため期限を数えていません）")
+        warn = ""
+        if st["days_left"] is not None and st["days_left"] <= TOKEN_WARN_DAYS:
+            warn = f"長期トークンの期限まであと {st['days_left']} 日です（{st['expires']}）。{renew}"
+        elif st["expires"] is None:
+            warn = "長期トークンの発行日（ISSUED）が書かれていないため、期限を知らせられません。deploy/set-claude-token.sh で保存し直してください"
+        return {"ok": True, "kind": "token", "label": lab, "why": "", "warn": warn, "how": LOGIN_HOW if warn else None, **st}
+    expired = st["present"]
     if os.path.exists(LOGIN_FILE):
-        return {"ok": True, "kind": "login", "label": "定額プランのログイン", "why": ""}
+        return {"ok": True, "kind": "login", "label": "定額プランのログイン", "why": "",
+                "warn": (f"長期トークンの期限が切れています（{st['expires']}）。いまは /login のログインで動いていますが、これは切れることがあります。{renew}"
+                         if expired else "長期トークンが入っていません。いまの /login のログインは切れることがあります（2026-12-14 に止まりました）"),
+                "how": LOGIN_HOW, **st}
     return {"ok": False, "kind": "none", "label": "まだログインしていません",
-            "why": "AI を呼ぶ資格情報がこのアプリにありません。サーバで1回だけログインすると動きます",
-            "how": LOGIN_HOW, "who": "十文字さん（ブラウザが要ります）"}
+            "why": ("長期トークンの期限が切れています" if expired else "AI を呼ぶ資格情報（ログイン）がこのアプリにありません") + "。サーバで長期トークンを作ると動きます",
+            "how": LOGIN_HOW, "who": "十文字さん（ブラウザが要ります）", **st}
 
 
 def writable() -> dict:
@@ -75,12 +141,13 @@ def preflight() -> dict:
                    "how": cred.get("how"), "who": cred.get("who")})
     if not wr["ok"]:
         ng.append({"key": "write", "label": "書き込み先", "why": wr["why"], "who": "サーバの運用者"})
-    return {"ok": not ng, "kind": cred["kind"], "ng": ng}
+    return {"ok": not ng, "kind": cred["kind"], "ng": ng, "label": cred["label"], "warn": cred.get("warn") or "",
+            "how": cred.get("how") if cred.get("warn") else None, "expires": cred.get("expires")}
 
 
 def cost_is_real() -> bool:
     """請求される額か。**定額プランのログインでは目安**（請求されない）。"""
-    return False if credential()["kind"] == "login" else True
+    return False if credential()["kind"] in ("login", "token") else True
 
 
 def answered_by(usage: dict, asked: str) -> str:
@@ -157,7 +224,7 @@ def ask(prompt: str, system: str, *, model: str | None = None, timeout: int | No
     else:
         cmd += ["--output-format", "json", "--tools", ""]
     env = {"HOME": AI_HOME, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "ja_JP.UTF-8",
-           "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+           "ENABLE_CLAUDEAI_MCP_SERVERS": "false", **auth_env()}
     try:
         r = (runner or subprocess.run)(cmd, capture_output=True, text=True, encoding="utf-8",
                                        errors="replace", timeout=lim, env=env, cwd=AI_HOME)

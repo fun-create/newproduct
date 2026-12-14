@@ -641,7 +641,7 @@ def ask_claude(prompt, sites_cfg, log=print):
     with tempfile.TemporaryDirectory(prefix="skin-report-") as wd:
         try:
             env = {"HOME": AI_HOME, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "ja_JP.UTF-8",
-                   "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+                   "ENABLE_CLAUDEAI_MCP_SERVERS": "false", **_auth_env()}
             p = subprocess.run(cmd, cwd=wd, capture_output=True, text=True,
                                timeout=TIMEOUT_SEC, env=env)
         except FileNotFoundError:
@@ -1220,6 +1220,14 @@ def _ja_date(d):
 # ══════════════════════════════════════════════════════════════════
 # ⑤ ChatWork へファイル添付で送る（移行元 src/chatwork_sender.py の作法）
 # ══════════════════════════════════════════════════════════════════
+def _auth_env() -> dict:
+    """claude に渡す資格情報（長期トークン・ADR-175）。**読み方は app/ai_cli.py を呼ぶ**（写さない）。
+    トークンが無ければ空で、従来の /login のログイン（AI_HOME）に任せる。"""
+    sys.path.insert(0, str(BASE))
+    from app import ai_cli                      # noqa: E402
+    return ai_cli.auth_env()
+
+
 def _chatwork_token():
     """トークンの読み出しは app/chatwork.py の作法をそのまま使う（FUN-CREATE BOT）。
 

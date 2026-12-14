@@ -114,3 +114,18 @@ sudo systemctl restart newproduct && sudo -u newproduct python3 /opt/newproduct/
 
 `config/calfc_callback_token`（newproduct 0600・git 管理外）は、Calendar からの完了・未完了（`POST /api/svc/task/done`）だけを通す鍵（FR-121）。
 初回の呼び出しで無ければ作られる。Calendar 側に写すのは root で読める人（NEW PRODUCT からは書かない）。
+
+## AI の長期トークンと毎朝の点検（ADR-175・2026-12-14）
+
+```
+# 1) 長期トークンを作る（十文字さん・ブラウザが要る。URL が選べないときは「ターミナル」で ⌘R）
+sudo -u newproduct HOME=/opt/newproduct/data/aihome claude setup-token
+# 2) 貼って保存（表示されない。発行日も書く）
+sudo -u newproduct /opt/newproduct/deploy/set-claude-token.sh
+# 3) 毎朝の点検
+sudo cp /opt/newproduct/deploy/newproduct-ai-check.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now newproduct-ai-check.timer
+sudo systemctl start newproduct-ai-check.service && journalctl -u newproduct-ai-check.service -n 5 --no-pager
+```
+
+期限は発行日の1年後。30日前から点検が失敗になり（見張りが拾う）、AI採点の画面にも出る。1)〜2) をやり直す。

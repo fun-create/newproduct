@@ -1,0 +1,11 @@
+# 毎朝 7:30。月曜 8:00 の週次レポートより前に、AI が呼べるかを確かめる（ADR-175）
+[Unit]
+Description=NEW PRODUCT AI の毎朝の点検（7:30）
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 Asia/Tokyo
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
