@@ -71,6 +71,7 @@ curl -sS -o /dev/null -w "%{http_code}\n" https://newproduct.fun-create.co.jp/ap
   - 資材のマスターシート（時計）の下の方に仕入れサイトのログイン情報が平文である。読まない・写さない
 - **画面の改善（FR-345〜347・ADR-174）**: 09:46 本番に反映（承認あり・控え newproduct-20261214-094644.tar.gz・自己点検 151件 失敗0）。本番の画面でダッシュボード2表・タスク一覧の案件見出し16・年間プランの終わった月7つが閉じていることを確認
 - 石原さんへ 09:47 に ChatWork で返信済み（承認された全文・message 2184123655934849024）。アクリル時計・アクスタスタンプの生産方法は、工程が直ったら転記する約束
+- **スキンシール週次レポート 08:02 の回が失敗 → 13:16 に送り直し済み**: 原因は NP の Claude ログイン（data/aihome）の期限切れ（"OAuth session expired and could not be refreshed"・11月に続き2回目）。Auto GROWTH の見張り（10:31）で発覚。十文字さんが 13:13 に再ログイン（Mac の「ターミナル」は ⌘R でマウスの報告を切ると URL を選べる）→ 承認を得て systemctl start で流し直し（26ターン・118秒・API換算 $1.08・file_id 2238768121）→ reset-failed。**確認で `claude` を動かすときは HOME=/opt/newproduct/data/aihome**（/opt/newproduct で動かすと別の .claude ができる。12:18 に作ってしまい消した）
 
 ### 2026-12-06(日) 23:08 時点 — 帯の「アプリ一覧」（ADR-173・FR-344）**本番反映済み**
 
