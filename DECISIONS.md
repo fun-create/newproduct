@@ -2786,7 +2786,7 @@ regist/productbasic-ccGoods・-goodsSelection・-goodsOptionPriceBasic・-goodsO
 
 - **きっかけ**: 2026-12-14 08:02、週次のスキンシールレポートが `claude -p` の "OAuth session expired and could not be refreshed" で止まった（11月の試運転に続き2回目）。NP の AI は 12/7 13:21 から7日間呼ばれておらず、その後の最初の更新で失敗した。気づいたのは Auto GROWTH の見張り（10:31）で、十文字さんの再ログイン（13:13）まで NP の AI は全部止まっていた
 - **公式の説明（code.claude.com/docs authentication・errors）**: /login のログインには終了日があり使っても延長されない。複数の処理が同時に更新する・資格情報をコピーする、でも切れる。`claude setup-token` は1年の OAuth トークンで、ブラウザでログインできない環境（CI・スクリプト）向け。`--bare` では読まれない（NP は使っていない）
-- **選んだもの（十文字さん「長期トークン＋毎朝の点検」）**: Auto GROWTH と同じ方式（10/26 から1度も切れていない）。`config/claude-oauth.env`（600・git 管理外）に CLAUDE_CODE_OAUTH_TOKEN と発行日 ISSUED。読み方は app/ai_cli.py の1か所（週次レポートもそれを呼ぶ）。期限内なら claude に渡し、無い・切れたら /login に任せて注意を出す。保存は deploy/set-claude-token.sh（貼っても表示しない・形を確かめる・発行日を書く）
+- **選んだもの（十文字さん「長期トークン＋毎朝の点検」）**: Auto GROWTH が旧週次レポート（ag-skin-report）で使っていた方式。**訂正（13:50）: Auto GROWTH 本体は /login のログインで、長期トークンは ag-skin-report の起動設定（oauth.conf）だけが読んでいた。**「Auto GROWTH は長期トークンで一度も切れていない」は誤り。`config/claude-oauth.env`（600・git 管理外）に CLAUDE_CODE_OAUTH_TOKEN と発行日 ISSUED。読み方は app/ai_cli.py の1か所（週次レポートもそれを呼ぶ）。期限内なら claude に渡し、無い・切れたら /login に任せて注意を出す。保存は deploy/set-claude-token.sh（貼っても表示しない・形を確かめる・発行日を書く）
 - **毎朝の点検**: newproduct-ai-check.timer（7:30）→ tools/ai_check.py が1回だけ小さく呼ぶ。呼べない・期限30日以下で終了コード1 → service が failed → Auto GROWTH の見張りが拾う。月曜 8:00 の週次レポートより前に分かる
 - **作り直し**: 期限（発行日＋365日）の30日前から、画面（AI採点の「使える状態か」）と点検が知らせる。十文字さんがサーバで setup-token → set-claude-token.sh
 - **どう確かめたか**: tests/test_ai_token.py（渡す・期限の数え方・30日前の注意・期限切れは渡さず /login へ・発行日なし・点検の終了コード・保存スクリプトを実際に流す・値が出力に出ない）。受け渡しを外す／注意を外すと落ちることを確かめた。保存スクリプトは macOS の bash 3.2 で `$OUT・` を変数名の続きと読む不具合を検査で見つけて直した
