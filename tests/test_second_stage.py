@@ -351,8 +351,11 @@ class TestPermissions(Base):
         """そのゲートの必須項目を埋める。**検査のための下ごしらえ。**"""
         from app import gate, project, store
         for m in gate.missing(self.p["id"], gate_name):
-            if m["check"] == "manual":
+            if m["check"] == "manual" or m["check"].startswith("auto:"):
                 project.save_check(self.p["id"], m["key"], True, "検査", "tester")
+            elif m["check"].startswith("variants:"):
+                store.ex("INSERT INTO project_variant (project_id,label) VALUES (?,?)", (self.p["id"], "検査"))
+                store.conn().commit()
             elif m["check"].startswith("section:"):
                 project.save_section(self.p["id"], m["check"].split(":", 1)[1],
                                      "検査用の記述", "tester")

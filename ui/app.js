@@ -1155,7 +1155,8 @@
             ]);
             if (m.stage) li.appendChild(el("span", { "class": "np-stage",
               text: "（いまは人が確認した記録で判定します）" }));
-            if (m.check === "manual" && h.editable) li.appendChild(checkForm(d.id, m));
+            // 自動で判定できなかった項目（auto:）も、人が確かめて記録すれば埋まる（12-15 石原さん・ADR-177）
+            if ((m.check === "manual" || /^auto:/.test(m.check)) && h.editable) li.appendChild(checkForm(d.id, m));
             if (m.hint) li.appendChild(el("p", { "class": "np-sub", text: m.hint }));
             ul.appendChild(li);
           });

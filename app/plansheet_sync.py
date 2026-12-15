@@ -58,7 +58,45 @@ RANGES = [
     ("⑫品質について", "A1:H80"),
     ("⑬サンプル検討", "A1:H30"),
     ("【LP依頼用】商品内容", "A1:H35"),
+    # テンプレート V2 を作り直した版（2026-12-15 石原さん・ADR-177）。作成済みのスプシは上の旧い名前のまま
+    ("④差別化", "A1:H40"),
+    ("⑤原材料・使用資材", "A1:J50"),            # **「参照用の一覧」「ここから下は検討段階」から下は捨てる**（_cut_v2_material）
+    ("⑥販売価格", "A1:Z300"),
+    ("⑦目標設定", "A1:N60"),
+    ("⑧コンセプトまとめ", "A1:F30"),
+    ("⑨商品名", "A1:D8"),
+    ("⑩品質について", "A1:H80"),
+    ("⑪サンプル検討", "A1:H30"),
 ]
+# 役割 → 読むタブ（V2 の新しい名前を先に。作成済みのスプシは旧い名前のまま・ADR-177）
+TABS = {
+    "diff": ("④差別化", "⑤差別化", "⑥差別化"),
+    "material": ("⑤原材料・使用資材", "④資材の検討・決定"),
+    "price": ("⑥販売価格", "⑨販売価格"),
+    "goal": ("⑦目標設定", "⑩目標設定"),
+    "concept": ("⑧コンセプトまとめ", "⑪コンセプトまとめ"),
+    "name": ("⑨商品名", "⑤商品名"),
+    "quality": ("⑩品質について", "⑫品質について"),
+    "sample": ("⑪サンプル検討", "⑬サンプル検討"),
+}
+V2_MATERIAL = "⑤原材料・使用資材"
+V2_MATERIAL_STOP = ("参照用の一覧", "ここから下は検討段階")
+
+
+def _pick(t: dict, role: str) -> str:
+    """そのスプシにあるタブ名（新しい名前を先に探す）。どちらも無ければ旧い名前（空として読む）。"""
+    for name in TABS[role]:
+        if name in t:
+            return name
+    return TABS[role][-1]
+
+
+def _cut_v2_material(rows: list) -> list:
+    """⑤原材料・使用資材は「参照用の一覧」「ここから下は検討段階」の手前まで。その下は読まない（仕入れの情報が来るため）。"""
+    for i, row in enumerate(rows):
+        if any(str(c or "").strip().startswith(V2_MATERIAL_STOP) for c in row):
+            return rows[:i]
+    return rows
 # LOVOT の新商品追加準備シート（ADR-172）。**資材は 13 行目まで**（V2 の④と同じ作り）
 LOVOT_RANGES = [
     ("チェックリスト・スケジュール", "A1:H40"),
@@ -79,7 +117,7 @@ MANUAL_PREFIX = "マニュアル"
 MANUAL_RANGE = "A1:C200"
 
 PROMPT = re.compile(r"(claude\s+--|あなたには|あなたは|プロンプト|Power ?shell|【AIにまとめさせます】|AIに.*指示|コピペして)", re.I)
-PLACEHOLDER = re.compile(r"^(【[A-Z_]+】|・(\n・)*|差別化\d*を記入|商品名を入力|なぜその日に発売するかを記入|☜.*|↓.*|↑.*|#N/A|#DIV/0!|¥0|0|0%|FALSE|TRUE)$")
+PLACEHOLDER = re.compile(r"^((?:【[A-Z0-9_]+】\s*)+|(?:・[ \u3000]*\n?)+|差別化\d*を記入|商品名を入力|なぜその日に発売するかを記入|☜.*|↓.*|↑.*|#N/A|#DIV/0!|¥0|0|0%|FALSE|TRUE)$")
 # 認証情報らしいセルは写さない（④資材の下以外にも書かれているかもしれないため・念のため）
 CRED = re.compile(r"(パスワード|ﾊﾟｽﾜｰﾄﾞ|password|passwd|\bPW\s*[:：]|ログインID|ログイン\s*ID|\bID\s*[:：]\s*\S+@|暗証)", re.I)
 FLOW = {"Web deco": "webdeco", "Webdeco": "webdeco", "名入れ": "meire", "フリーカット": "freecut"}
@@ -252,14 +290,17 @@ def ex_needs(t: dict) -> str:
 
 
 def ex_diff(t: dict) -> str:
-    tab = "⑤差別化" if t.get("⑤差別化") else "⑥差別化"
+    tab = _pick(t, "diff")
+    if tab == "⑤差別化" and not t.get("⑤差別化") and t.get("⑥差別化"):
+        tab = "⑥差別化"
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v.startswith("⑤差別化ポイントを3つ程度"))
     if not f:
         return ""
     r0, c0 = f
     pts = []
-    for r in range(r0 + 1, min(r0 + 12, len(rows))):
+    n = 4 if tab == "④差別化" else 11            # V2 は直下の4つの枠だけ（左の「差別化1→」は別の列なので読まない）
+    for r in range(r0 + 1, min(r0 + 1 + n, len(rows))):
         v = _cell(rows, r, c0)
         if _is_content(tab, v):
             pts.append(v.replace("\n", " "))
@@ -267,7 +308,7 @@ def ex_diff(t: dict) -> str:
 
 
 def ex_concept(t: dict) -> str:
-    tab = "⑪コンセプトまとめ"
+    tab = _pick(t, "concept")
     rows = t.get(tab) or []
     out, cur = [], None
     for r in range(len(rows)):
@@ -285,8 +326,76 @@ def ex_concept(t: dict) -> str:
     return "\n".join(out).strip()
 
 
+def _v2_rows(t: dict) -> list:
+    return _cut_v2_material(t.get(V2_MATERIAL) or [])
+
+
+def _v2_value(v: str) -> bool:
+    """⑤原材料・使用資材の B〜I 列の値。数字もテンプレートの例と同じことがあるので、テンプレートの文字では落とさない。"""
+    v = _clean(v)
+    return bool(v) and not PLACEHOLDER.match(v) and not PROMPT.search(v) and not CRED.search(v)
+
+
+def _v2_table(t: dict):
+    """(バリエーション名の列 → 名前, [(行の見出し, {列: 値})]) 。B〜I 列が1列1バリエーション。"""
+    rows = _v2_rows(t)
+    h = _find(rows, lambda v: v == "バリエーション名")
+    if not h:
+        return {}, []
+    names = {c: _cell(rows, h[0], c) for c in range(1, 9) if _is_content(V2_MATERIAL, _cell(rows, h[0], c))}
+    body = []
+    for r in range(h[0] + 1, len(rows)):
+        label = _cell(rows, r, 0).replace("\n", "")
+        vals = {c: _cell(rows, r, c) for c in range(1, 9) if _v2_value(_cell(rows, r, c))}
+        body.append((label, vals))
+    return names, body
+
+
+_V2_COST = ("原材料費合計", "人件費", "合計")
+
+
+def ex_variants(t: dict) -> list[str]:
+    """⑤原材料・使用資材の「バリエーション名」の行で空でない列（12-15 石原さん 2-2）。"""
+    names, _ = _v2_table(t)
+    return [names[c] for c in sorted(names)]
+
+
+def ex_material_v2(t: dict) -> str:
+    names, body = _v2_table(t)
+    out, head = [], None
+    for label, vals in body:
+        if label.startswith(_V2_COST):
+            continue
+        if label and not vals:
+            head = label                              # 「本体」「共通資材…」「梱包材」などの小見出し
+            continue
+        if not vals:
+            continue
+        if head:
+            out.append(f"■ {head.split('（')[0]}")
+            head = None
+        cols = " ｜ ".join((f"{names[c]}: " if c in names and len(names) > 1 else "") + v for c, v in sorted(vals.items()))
+        out.append(f"{label or '（見出しなし）'}: {cols}")
+    return "\n".join(out).strip()
+
+
+def ex_cost_v2(t: dict) -> str:
+    """バリエーションごとの原材料費合計・人件費・合計（メモ。実数は「原価・調達」）。"""
+    names, body = _v2_table(t)
+    per = {}
+    for label, vals in body:
+        key = next((k for k in _V2_COST if label.startswith(k)), None)
+        if key:
+            for c, v in vals.items():
+                per.setdefault(c, []).append(f"{label}: {v}")
+    return "\n".join(f"{names.get(c, '（バリエーション名なし）')} ｜ " + " ｜ ".join(per[c]) for c in sorted(per))
+
+
 def ex_material(t: dict, tab: str = "④資材の検討・決定") -> str:
-    """④決定した資材。**13 行目まで**を行のまま写す（見出しと中身の列がずれているスプシがあるため、列名は付け替えない）。"""
+    """④決定した資材。**13 行目まで**を行のまま写す（見出しと中身の列がずれているスプシがあるため、列名は付け替えない）。
+    V2（⑤原材料・使用資材）があればそちらを読む（ADR-177）。"""
+    if tab == "④資材の検討・決定" and V2_MATERIAL in t:
+        return ex_material_v2(t)
     rows = (t.get(tab) or [])[:13]                  # **13 行目まで**（念のためここでも切る）
     h = _find(rows, lambda v: v == "資材名（社内）")
     if not h:
@@ -299,6 +408,8 @@ def ex_material(t: dict, tab: str = "④資材の検討・決定") -> str:
 
 
 def ex_cost(t: dict) -> str:
+    if V2_MATERIAL in t:                            # V2 は⑧原価算出を消して⑤に統合した（ADR-177）
+        return ex_cost_v2(t)
     tab = "⑧原価算出"
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v.startswith("【7.原価合計】"))
@@ -308,7 +419,7 @@ def ex_cost(t: dict) -> str:
 
 
 def ex_price(t: dict) -> str:
-    tab = "⑨販売価格"
+    tab = _pick(t, "price")
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v.startswith("④決定売価"))
     if not f:
@@ -317,7 +428,9 @@ def ex_price(t: dict) -> str:
     return _block_text(tab, rows, f[0] + 2, (end[0] if end else f[0] + 10), cols=list(range(1, 15)))
 
 
-def ex_risk(t: dict, tab: str = "⑨販売価格") -> str:
+def ex_risk(t: dict, tab: str | None = None) -> str:
+    """「思いがけないコスト」の表。1行を「問題点 → 対策（解決済み／未解決）」に。問題点が空の行は飛ばす（12-15 石原さん 2-1）。"""
+    tab = tab or _pick(t, "price")
     rows = t.get(tab) or []
     f = _find(rows, lambda v: "思いがけないコスト" in v)
     if not f:
@@ -326,17 +439,24 @@ def ex_risk(t: dict, tab: str = "⑨販売価格") -> str:
     if not h:
         return ""
     sol_c = h[1]
+    done_c = next((c for c in range(sol_c + 1, sol_c + 5) if _cell(rows, h[0], c).startswith("解決できたら")), None)
     end = _find(rows, lambda v: re.match(r"^③", v) is not None, h[0] + 1)
+    sol_end = done_c if done_c is not None else sol_c + 2
     out = []
     for r in range(h[0] + 1, end[0] if end else min(h[0] + 30, len(rows))):
         prob = " ".join(v for v in (_cell(rows, r, c) for c in range(1, sol_c)) if _is_content(tab, v))
-        sol = " ".join(v for v in (_cell(rows, r, c) for c in range(sol_c, sol_c + 2)) if _is_content(tab, v))
-        if prob or sol:
-            out.append(f"・{prob or '（問題点の記入なし）'}" + (f"\n　→ {sol}" if sol else ""))
+        if not prob:
+            continue
+        sol = " ".join(v for v in (_cell(rows, r, c) for c in range(sol_c, sol_end)) if _is_content(tab, v))
+        st = ""
+        if done_c is not None:
+            st = "（解決済み）" if _cell(rows, r, done_c).upper() == "TRUE" else "（未解決）"
+        out.append(f"・{prob} → {sol or '（対策の記入なし）'}{st}")
     return "\n".join(out)
 
 
-def ex_goal(t: dict, tab: str = "⑩目標設定") -> str:
+def ex_goal(t: dict, tab: str | None = None) -> str:
+    tab = tab or _pick(t, "goal")
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v == "目標売上\n（年間）" or v.startswith("目標売上"))
     if not f:
@@ -350,12 +470,12 @@ def ex_goal(t: dict, tab: str = "⑩目標設定") -> str:
 
 
 def ex_quality(t: dict) -> str:
-    tab = "⑫品質について"
+    tab = _pick(t, "quality")
     return _block_text(tab, t.get(tab) or [])
 
 
 def ex_sample(t: dict) -> str:
-    tab = "⑬サンプル検討"
+    tab = _pick(t, "sample")
     rows = t.get(tab) or []
     f = _find(rows, lambda v: v.startswith("【AI出力"))
     if not f:
@@ -364,7 +484,8 @@ def ex_sample(t: dict) -> str:
     return _block_text(tab, rows, f[0] + 1, end[0] if end else f[0] + 8)
 
 
-def ex_name(t: dict, tab: str = "⑤商品名") -> str:
+def ex_name(t: dict, tab: str | None = None) -> str:
+    tab = tab or _pick(t, "name")
     rows = t.get(tab) or []
     out = []
     f = _find(rows, lambda v: v.startswith("④決定した商品名"))
@@ -632,10 +753,6 @@ def exl_data(t: dict) -> str:                         # マップ 14
     return "\n".join(_lp_pairs(t, ("推奨解像度", "最低mm", "最低px", "最低解像度"), exact=False))
 
 
-def exl_compat(t: dict) -> str:                       # マップ 15
-    return "\n".join(_lp_pairs(t, ("対応機種", "対応確認", "対応端末", "対応サイズ"), exact=False))
-
-
 def exl_sample(t: dict) -> str:                       # マップ 12（該当の記述から拾う）
     out = []
     for tab in ("資材の検討・決定", "品質について", "【LP依頼用】商品内容"):
@@ -652,7 +769,7 @@ LOVOT_SECTIONS = [
     ("D.material", lambda t: ex_material(t, "資材の検討・決定")), ("D.cost", exl_cost), ("D.price", exl_price),
     ("D.goal", lambda t: ex_goal(t, "目標設定")),
     ("E.method", exl_method), ("E.sample", exl_sample), ("E.quality", exl_quality),
-    ("E.data", exl_data), ("E.compat", exl_compat), ("E.risk", lambda t: ex_risk(t, "販売価格")),
+    ("E.data", exl_data), ("E.risk", lambda t: ex_risk(t, "販売価格")),
     ("F.name", lambda t: ex_name(t, "商品名")), ("F.lp", exl_lp), ("F.channel", exl_channel), ("F.testorder", exl_testorder),
 ]
 
@@ -676,6 +793,7 @@ def extract(tabs: dict, manual_tabs: dict) -> dict:
     if m:                                             # 「マニュアル」のタブがあれば、そちらを生産方法の正とする
         out["section:E.method"] = m
     out["_launch_raw"] = h.get("launch_raw") or ""
+    out["_variants"] = [] if lovot else ex_variants(tabs)      # V2 の⑤原材料・使用資材（ADR-177）
     return out
 
 
@@ -690,6 +808,8 @@ def read(sid: str) -> tuple[str, dict, dict]:
     ranges = [f"'{tab}'!{rg}" for tab, rg in want] + [f"'{t}'!{MANUAL_RANGE}" for t in manual]
     vals = gsheet.values(sid, ranges)
     tabs = {tab: vals.get(f"'{tab}'!{rg}", []) for tab, rg in want}
+    if V2_MATERIAL in tabs:                       # 「参照用の一覧」から下は、読んだ直後に捨てる（ADR-177）
+        tabs[V2_MATERIAL] = _cut_v2_material(tabs[V2_MATERIAL])
     mt = {t: vals.get(f"'{t}'!{MANUAL_RANGE}", []) for t in manual}
     return gsheet.title(sid), tabs, mt
 
@@ -732,7 +852,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
     sid = _sid(p["plan_sheet_url"])
     now = store.now_s()
     res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": [], "kept_values": {},
-           "replaced": []}
+           "replaced": [], "variants_added": []}
     try:
         if not sid:
             raise ValueError("企画スプシの URL が入っていません")
@@ -744,6 +864,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
         if apply:
             _log(pid, ran_by, now, res)
         return res
+    variants = got.pop("_variants", [])
     sl = _launch_norm(got.pop("_launch_raw", ""))
     if sl and p["launch_date"] and sl != p["launch_date"] and sl != "2027-01-01":
         res["notes"].append(f"発売日がスプシ（{sl}）と NP（{p['launch_date']}）で違います。発売日は写しません")
@@ -764,6 +885,9 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
             backups.append((field, cur, _written_by(pid, field)))
         writes.append((field, new))
     res["written"] = [f for f, _ in writes]
+    # バリエーション: スプシにあって案件に無い名前だけ足す。案件にだけあるものは消さない（CIP の登録が結び付いているため）
+    have = {r["label"] for r in store.q("SELECT label FROM project_variant WHERE project_id=?", (pid,))}
+    res["variants_added"] = [v for v in dict.fromkeys(variants) if v not in have]
     res["ok"] = True
     if apply:
         with store.tx() as c:
@@ -781,6 +905,11 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
                 c.execute("INSERT INTO plan_sheet_field (project_id,field,digest,synced_at) VALUES (?,?,?,?) "
                           "ON CONFLICT(project_id,field) DO UPDATE SET digest=excluded.digest, synced_at=excluded.synced_at",
                           (pid, field, _digest(new), now))
+            for v in res["variants_added"]:
+                c.execute("INSERT OR IGNORE INTO project_variant (project_id,label) VALUES (?,?)", (pid, v))
+            if res["variants_added"]:
+                c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
+                          (pid, now, USER, "企画スプシからバリエーションを足した", "・".join(res["variants_added"])))
             if writes:
                 c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
                           (pid, now, USER, "企画スプシから写した",
@@ -795,7 +924,7 @@ def _log(pid, ran_by, now, res):
     with store.tx() as c:
         c.execute("INSERT INTO plan_sheet_run (project_id,ran_at,ran_by,ok,title,message,detail) VALUES (?,?,?,?,?,?,?)",
                   (pid, now, ran_by, 1 if res.get("ok") else 0, res.get("title"), res.get("message"),
-                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values", "replaced")}, ensure_ascii=False)))
+                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values", "replaced", "variants_added")}, ensure_ascii=False)))
 
 
 def label(field: str) -> str:
@@ -821,6 +950,7 @@ def last_run(pid: str) -> dict | None:
     # カルテで直してあって写さなかった欄 = スプシと違う欄（石原さん 12/3）。スプシの値も出す
     d["differs"] = [{"field": label(f), "sheet": (det.get("kept_values") or {}).get(f)} for f in det.get("kept", [])]
     d["replaced"] = [label(f) for f in det.get("replaced", [])]
+    d["variants_added"] = det.get("variants_added", [])
     d["previous"] = previous(pid)
     return d
 

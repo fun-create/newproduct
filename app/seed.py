@@ -114,22 +114,26 @@ def _item(key, label, check, goto, stage=None, hint=None):
 #   seisan              … seisan への登録が全対象（バリエーション）で済んでいる（第3段）
 #   cost                … 試算原価の最新の版に材料か外注の行がある（第3段）
 #   target              … 方式と根拠つきの年間目標がある（第4段）
+#   auto:<種類>         … 記録から自動で判定し、判定できなければ人の確認の記録を見る（2026-12-15 石原さん・ADR-177）
+#                         origin=アイデアの起票経路か年間プランの枠 ／ scored=アイデアの採点 ／
+#                         dedup=似たアイデアが無い ／ research=①競合調査の転記（カルテの競合）
 GATES = [
     ("G0", 0, "起票", ["devdept", "admin", "member", "president"], ALL_FLOWS, [
         _item("internal_name", "商品案名（社内呼称）", "project:internal_name", "A"),
         _item("summary", "概要・仕様", "project:summary", "A"),
         _item("target_scene", "想定ターゲットと使用シーン", "section:C.target", "C"),
-        _item("origin", "起票経路", "manual", "A", "第1段",
-              "アイデアから起こした案件は、アイデアの起票経路で埋まります"),
+        _item("origin", "起票経路", "auto:origin", "A", None,
+              "アイデアから起こした案件はアイデアの起票経路、年間プランの枠から作った案件は「年間プラン」で自動で埋まります"),
     ], "起票は軽いままにする。これだけ。"),
 
     ("G1", 1, "評価通過", ["admin"], G1_FLOWS, [
-        _item("scored", "採点済み", "manual", "C", "第1段",
-              "アイデアが採点済みなら、それで埋まります"),
-        _item("feasibility", "生産方法(1-5) 判定済み", "manual", "E", "第1段"),
-        _item("research", "調査ノート 1件以上", "manual", "C", "第3段",
-              "いまは人が確認して記録します"),
-        _item("dedup", "重複チェック済み", "manual", "C", "第1段"),
+        _item("scored", "採点済み", "auto:scored", "C", None,
+              "アイデアが採点済みなら自動で埋まります。アイデアの無い案件は人が確認して記録します"),
+        # 生産方法(1-5) は目安。必須から外した（2026-12-15 石原さん・ADR-177）
+        _item("research", "調査ノート 1件以上", "auto:research", "C", None,
+              "企画スプシの①競合調査がカルテの「競合」に写れば自動で埋まります"),
+        _item("dedup", "重複チェック済み", "auto:dedup", "C", None,
+              "元のアイデアに似たアイデアが無ければ自動で埋まります。あれば確かめてから記録します"),
     ], None),
 
     ("G2", 2, "年間プラン採択", ["admin", "president"], ALL_FLOWS, [
@@ -139,9 +143,7 @@ GATES = [
         _item("effort_point", "工数ポイント", "project:effort_point", "A", None,
               "⑤資材リニューアルは係数が未確定のため、ここは自動では埋まりません"),
         _item("launch_date", "発売予定日", "project:launch_date", "A"),
-        _item("plan_check", "月次工数ポイント10〜15 と 推し活:うちわ=3:1 を崩していない",
-              "manual", "A", "第1段",
-              "年間プランの挿入ルールの検査を見て、人が確認して記録します"),
+        # 「月次工数ポイント10〜15 と 推し活:うちわ=3:1」は年間プランを組む時だけの参考値。カルテから外した（12-15・ADR-177）
     ], "承認者は2ロール。どちらの資格でも記録できるようにしてある"),
 
     ("G3", 3, "コンセプト承認", ["president"], NOT_NEWMODEL, [
@@ -153,6 +155,9 @@ GATES = [
         _item("goal", "年間目標（根拠つき）", "target", "target", None,
               "案件画面の「年間目標」で、3方式のどれかと根拠を入れると埋まります"),
         _item("material", "資材の調達見通し", "section:D.material", "D"),
+        # バリエーションは資材の決定と同時に決まる（12-15 石原さん・ADR-177）。企画スプシの⑤原材料・使用資材から入る
+        _item("variants", "バリエーション", "variants:1", "variant", None,
+              "企画スプシの⑤原材料・使用資材の「バリエーション名」から自動で入ります"),
         _item("risk", "主要リスクと対策", "section:E.risk", "E"),
     ], "社長だけ。枠を取る判断（G2）と中身の判断（G3）を分ける"),
 
@@ -162,6 +167,8 @@ GATES = [
         _item("sample", "試作・調整完了", "section:E.sample", "E"),
         _item("order", "本番発注済み（または発注可能日が確定）", "manual", "E", "第3段"),
         _item("sim", "完成シミュレーション確認済み", "manual", "E"),
+        _item("quality", "品質について", "section:E.quality", "E", None,
+              "企画スプシの⑩品質についてから写ります（12-15 石原さん・ADR-177）"),
     ], "生産部か商品開発部管理者の資格。管理者が記録するときも、作れるかは生産部に確かめてから"),
 
     ("G5", 5, "発売可", ["admin"], ALL_FLOWS, [
@@ -169,7 +176,7 @@ GATES = [
         _item("lp", "商品ページ公開確認", "section:F.lp", "F"),
         _item("product_code", "CIP の商品コード確定", "seisan", "seisan", None,
               "この画面から CIP へ登録するか、CIP で登録したコードを記録すると埋まります"),
-        _item("goal_entered", "年間目標が入力済み", "target", "target", None),
+        # 「年間目標が入力済み」は G3 に一本化（12-15 石原さん・ADR-177）
         _item("announce", "全体周知済み", "manual", "F"),
         _item("profc", "PRO FUN-CREATOR 共有済み", "manual", "F"),
     ], None),

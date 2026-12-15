@@ -108,11 +108,41 @@ def _satisfied(check: str, proj: dict, secs: dict, chks: dict,
         # 第3段（FR-88）。最新の版に材料か外注の行が1つでもあれば「v1 あり」
         from app import cost
         return cost.gate_state(project_id)
+    if kind == "auto":
+        return _auto(rest, proj, secs, project_id)
     if kind == "seisan":
         # 第3段（FR-60）。**正は seisan。**ここは登録されたコードの記録を見るだけ
         from app import seisan          # seisan が gate を読むので、ここで読む
         return seisan.gate_state(project_id)
     return False, f"不明な判定 {check!r}"
+
+
+def _auto(what: str, proj: dict, secs: dict, project_id: str) -> tuple[bool, str]:
+    """記録から自動で判定する（2026-12-15 石原さん・ADR-177）。判定できなければ False（人の確認の記録を見る）。"""
+    idea = store.one("SELECT id, title, origin FROM idea WHERE id=?", (proj.get("idea_id"),)) if proj.get("idea_id") else None
+    if what == "origin":
+        if idea is not None and (idea["origin"] or "").strip():
+            return True, f"アイデアの起票経路（{idea['origin']}）"
+        if store.val("SELECT COUNT(*) FROM plan_slot WHERE project_id=?", (project_id,), 0):
+            return True, "年間プラン（年間プランの枠から作った案件）"
+        return False, "アイデアにも年間プランの枠にも結び付いていません"
+    if what == "scored":
+        if idea is None:
+            return False, "元のアイデアが無いので、自動では判定できません"
+        n = store.val("SELECT COUNT(*) FROM idea_score WHERE idea_id=?", (idea["id"],), 0)
+        return (True, "元のアイデアが採点済み") if n else (False, "元のアイデアがまだ採点されていません")
+    if what == "dedup":
+        if idea is None:
+            return False, "元のアイデアが無いので、自動では判定できません"
+        from . import idea as idea_m
+        sim = idea_m.similar_to_title(idea["title"], exclude_id=idea["id"])
+        if not sim:
+            return True, "似たアイデアはありません"
+        return False, f"似たアイデアが {len(sim)} 件あります（{'・'.join(x['title'] for x in sim[:3])}）。確かめたら記録してください"
+    if what == "research":
+        ok = (secs.get("C.competitor") or "").strip() != ""
+        return ok, ("カルテの「競合」に①競合調査が入っています" if ok else "カルテの「競合」が空です（①競合調査が写っていません）")
+    return False, f"不明な判定 {what!r}"
 
 
 def missing(project_id: str, gate: str, gd: dict | None = None,
@@ -133,6 +163,10 @@ def missing(project_id: str, gate: str, gd: dict | None = None,
                    if ok else "確認の記録がありません")
         else:
             ok, why = _satisfied(it["check"], proj, secs, chks, project_id)
+            if not ok and it["check"].startswith("auto:"):      # 自動で判定できないときは、人の確認の記録で埋まる
+                c = chks.get(it["key"])
+                if c and c["done"]:
+                    ok, why = True, f"{c['updated_by']} が {c['updated_at']} に確認"
         if not ok:
             out.append({**it, "why": why})
     return out

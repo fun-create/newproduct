@@ -113,7 +113,7 @@ KINDS = {
     },
     "testorder": {
         "label": "テスト注文の手順の下書き", "target": "F.testorder", "target_label": "テスト注文",
-        "inputs": (("C.concept", "コンセプト"), ("D.price", "販売価格"), ("E.data", "データ入稿"), ("E.compat", "対応確認"),
+        "inputs": (("C.concept", "コンセプト"), ("D.price", "販売価格"), ("E.data", "データ入稿"),
                    ("E.quality", "品質について"), ("F.lp", "LP依頼用（ページに載せる内容）"), ("F.channel", "販路別の掲載"),
                    ("F.testorder", "これまでのテスト注文のメモ")),
         "ask": ("このカルテの新商品を発売する前に行う「テスト注文」の手順の下書きを出してください。"
