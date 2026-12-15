@@ -7,8 +7,11 @@
 - 発売済になるまで毎朝1回（tools/plansheet_sync.py・timer）＋カルテの「スプシから取り込む」ボタン（いつでも）
 
 守ること:
-- **NP で手で直した欄は上書きしない。**前回こちらが写した値の指紋（plan_sheet_field）と、いまのカルテの値が違えば写さない
-- **スプシが空の欄でカルテを消さない。**空なら何もしない
+- **企画スプシが常に正（石原さん 12/15・ADR-176）。**スプシに記載がある欄は、カルテで手で直していても上書きする。
+  上書きする前の値が人の書いたもの（前回こちらが写した値の指紋 plan_sheet_field と違う）なら plan_sheet_prev に残し、
+  カルテの画面で「以前のカルテ」として見られるようにする。12/03 の「手で直した欄は上書きしない・違えば知らせる」はやめた
+- **スプシが空の欄でカルテを消さない。**空なら何もしない（スプシにその欄自体が無い古いシートも同じ）
+- 開発タイプ（頭の欄）だけは従来どおり空のときだけ入れる（ゲートと工数の分かれ目になるため・ADR-176）
 - **④資材は 13 行目までしか読まない。**その下に仕入れサイトのログイン ID とパスワードが平文である（テンプレート由来・11/20）
 - **AI への指示文（プロンプト）のセルは写さない。**写すとカルテを読む NP の AI に指示として渡る
 - 発売日・商品名・進捗のチェックは写さない（発売日は違えば「スプシと違う」と出すだけ）
@@ -19,7 +22,7 @@ LOVOT の新商品追加準備シート（2026-12-03 石原さん・ADR-172）:
   「ニーズまとめ」があって「③ニーズまとめ」が無ければこの型として読む
 - 転記マップ（docs/plan_sheet/LOVOT見本→NPカルテ転記マップ_2026-12-03.md）の27項目のとおり。
   コンセプト・競合は見本に欄が無いので写さない。チェックリスト・改訂履歴・商品タイプ定義は写さない
-- 上の「守ること」はそのまま。加えて、カルテで直してあって写さなかった欄は、スプシの値を残して画面で知らせる
+- 上の「守ること」はそのまま（12/15 からはスプシに記載がある欄は上書きし、以前のカルテの値を残す）
 """
 from __future__ import annotations
 
@@ -700,6 +703,13 @@ def _current(pid: str, field: str):
     return store.val("SELECT body FROM project_section WHERE project_id=? AND section_key=?", (pid, key))
 
 
+def _written_by(pid: str, field: str):
+    kind, _, key = field.partition(":")
+    if kind == "project":
+        return store.val("SELECT updated_by FROM project WHERE id=?", (pid,))
+    return store.val("SELECT updated_by FROM project_section WHERE project_id=? AND section_key=?", (pid, key))
+
+
 def _migrated(pid: str, field: str) -> bool:
     """10/09 の一度きりの移行のまま、誰も直していない節か。"""
     kind, _, key = field.partition(":")
@@ -721,7 +731,8 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
         raise LookupError("案件がありません")
     sid = _sid(p["plan_sheet_url"])
     now = store.now_s()
-    res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": [], "kept_values": {}}
+    res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": [], "kept_values": {},
+           "replaced": []}
     try:
         if not sid:
             raise ValueError("企画スプシの URL が入っていません")
@@ -737,7 +748,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
     if sl and p["launch_date"] and sl != p["launch_date"] and sl != "2027-01-01":
         res["notes"].append(f"発売日がスプシ（{sl}）と NP（{p['launch_date']}）で違います。発売日は写しません")
     prev = {r["field"]: r["digest"] for r in store.q("SELECT field, digest FROM plan_sheet_field WHERE project_id=?", (pid,))}
-    writes = []
+    writes, backups = [], []
     for field, new in got.items():
         cur = _current(pid, field)
         if _digest(cur) == _digest(new):
@@ -749,14 +760,16 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
                 res["kept_values"][field] = new[:KEPT_MAX]
                 continue
         elif (cur or "").strip() and prev.get(field) != _digest(cur) and not _migrated(pid, field):
-            res["kept"].append(field)                   # NP で手で直した（または写す前から入っていた）
-            res["kept_values"][field] = new[:KEPT_MAX]  # スプシの値を残して画面で知らせる（石原さん 12/3）
-            continue
+            res["replaced"].append(field)               # NP で手で直した（または写す前から入っていた）欄も上書きする（石原さん 12/15）
+            backups.append((field, cur, _written_by(pid, field)))
         writes.append((field, new))
     res["written"] = [f for f, _ in writes]
     res["ok"] = True
     if apply:
         with store.tx() as c:
+            for field, old, by in backups:              # 上書きする前の値を残す（以前のカルテ・ADR-176）
+                c.execute("INSERT INTO plan_sheet_prev (project_id,field,body,written_by,replaced_at,ran_by) VALUES (?,?,?,?,?,?)",
+                          (pid, field, old, by, now, ran_by))
             for field, new in writes:
                 kind, _, key = field.partition(":")
                 if kind == "project":
@@ -771,7 +784,9 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
             if writes:
                 c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
                           (pid, now, USER, "企画スプシから写した",
-                           "・".join(label(f) for f in res["written"]) + f"（{'毎朝' if ran_by == RAN_BY_DAILY else ran_by + ' がボタンで'}）"))
+                           "・".join(label(f) for f in res["written"]) + f"（{'毎朝' if ran_by == RAN_BY_DAILY else ran_by + ' がボタンで'}）"
+                           + (f"。カルテで直してあった欄も上書き: {'・'.join(label(f) for f in res['replaced'])}（以前の値は取り込みの欄で見られます）"
+                              if res["replaced"] else "")))
         _log(pid, ran_by, now, res)
     return res
 
@@ -780,7 +795,7 @@ def _log(pid, ran_by, now, res):
     with store.tx() as c:
         c.execute("INSERT INTO plan_sheet_run (project_id,ran_at,ran_by,ok,title,message,detail) VALUES (?,?,?,?,?,?,?)",
                   (pid, now, ran_by, 1 if res.get("ok") else 0, res.get("title"), res.get("message"),
-                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values")}, ensure_ascii=False)))
+                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values", "replaced")}, ensure_ascii=False)))
 
 
 def label(field: str) -> str:
@@ -805,7 +820,20 @@ def last_run(pid: str) -> dict | None:
     d["notes"] = det.get("notes", [])
     # カルテで直してあって写さなかった欄 = スプシと違う欄（石原さん 12/3）。スプシの値も出す
     d["differs"] = [{"field": label(f), "sheet": (det.get("kept_values") or {}).get(f)} for f in det.get("kept", [])]
+    d["replaced"] = [label(f) for f in det.get("replaced", [])]
+    d["previous"] = previous(pid)
     return d
+
+
+def previous(pid: str) -> list[dict]:
+    """上書きする前のカルテの値（新しい順・石原さん 12/15 の ③）。表が無い古い DB では空。"""
+    try:
+        rows = store.q("SELECT field, body, written_by, replaced_at, ran_by FROM plan_sheet_prev "
+                       "WHERE project_id=? ORDER BY id DESC LIMIT 200", (pid,))
+    except Exception:  # noqa: BLE001 移行前の DB
+        return []
+    return [{"field": label(r["field"]), "body": r["body"], "written_by": r["written_by"],
+             "replaced_at": r["replaced_at"], "ran_by": r["ran_by"]} for r in rows]
 
 
 def targets() -> list[str]:

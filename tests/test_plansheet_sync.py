@@ -2,7 +2,8 @@
 """
 企画スプシ → カルテの写し（FR-332 段階2・ADR-169）。スプシは読まず、読んだ結果（タブ→行）を渡して確かめる。
 
-- 空の欄は写す。NP で手で直した欄は上書きしない。前回写した値のままなら、スプシが変われば写し直す
+- 空の欄は写す。スプシに記載がある欄は NP で手で直していても上書きし、以前の値を残す（石原さん 12/15・ADR-176）。
+  前回写した値のままなら、スプシが変われば写し直す（以前の値は残さない）
 - スプシが空ならカルテを消さない。テンプレートの文字・プロンプト・認証情報らしいセルは写さない
 - ④資材は 13 行目まで。開発タイプは空のときだけ。発売日は写さず、違えば知らせる
 """
@@ -87,12 +88,31 @@ class PlanSheetSync(unittest.TestCase):
         self.assertIn("'④資材の検討・決定'!A1:X13", [f"'{t}'!{rg}" for t, rg in self.m.RANGES])   # スプシから読む範囲も13行目まで
         self.assertIn("企画スプシから写した", self.store.val("SELECT what FROM project_revision WHERE project_id=? ORDER BY id DESC LIMIT 1", (self.pid,)))
 
-    def test_manual_edit_is_kept(self):
+    def test_manual_edit_is_overwritten_and_previous_kept(self):
+        # 12/15 石原さん: スプシが常に正。手で直した欄も上書きし、以前のカルテの値を見られるようにする
         self.m.sync(self.pid, "u", data=sheet())
         self.project.save_section(self.pid, "C.diff", "NP で書き直した差別化", "chieko")
         r = self.m.sync(self.pid, "u", data=sheet(diff=("差別化C",)))
-        self.assertIn("section:C.diff", r["kept"])
+        self.assertIn("section:C.diff", r["written"])
+        self.assertIn("section:C.diff", r["replaced"])
+        self.assertNotIn("section:C.diff", r["kept"])
+        self.assertEqual(self.sec("C.diff"), "差別化C")
+        last = self.m.last_run(self.pid)
+        self.assertEqual(last["differs"], [])                               # 「違えば知らせる」は不要になった
+        pv = [x for x in last["previous"] if x["body"] == "NP で書き直した差別化"]
+        self.assertEqual(len(pv), 1, last["previous"])
+        self.assertEqual(pv[0]["written_by"], "chieko")
+        self.assertIn("カルテで直してあった欄も上書き", self.store.val(
+            "SELECT detail FROM project_revision WHERE project_id=? ORDER BY id DESC LIMIT 1", (self.pid,)))
+
+    def test_empty_sheet_keeps_manual_edit(self):
+        # スプシが空の欄は、カルテの記載を残す（12/15 の ②）
+        self.m.sync(self.pid, "u", data=sheet())
+        self.project.save_section(self.pid, "C.diff", "NP で書き直した差別化", "chieko")
+        r = self.m.sync(self.pid, "u", data=sheet(diff=()))
         self.assertEqual(self.sec("C.diff"), "NP で書き直した差別化")
+        self.assertNotIn("section:C.diff", r["replaced"])
+        self.assertEqual(self.m.last_run(self.pid)["previous"], [])
 
     def test_resync_follows_sheet_when_untouched(self):
         self.m.sync(self.pid, "u", data=sheet())
@@ -101,12 +121,14 @@ class PlanSheetSync(unittest.TestCase):
         self.assertEqual(self.sec("C.diff"), "差別化C\n差別化D")
         r2 = self.m.sync(self.pid, "daily", data=sheet(diff=("差別化C", "差別化D")))
         self.assertEqual(r2["written"], [])                                  # 変わっていなければ何もしない
+        self.assertEqual(self.m.last_run(self.pid)["previous"], [])          # こちらが写した値は「以前の値」に残さない
 
-    def test_existing_value_before_first_sync_is_kept(self):
+    def test_existing_value_before_first_sync_is_overwritten(self):
         self.project.update_header(self.pid, {"summary": "G0 で入れた概要"}, "", "u")
         r = self.m.sync(self.pid, "u", data=sheet())
-        self.assertIn("project:summary", r["kept"])
-        self.assertEqual(self.store.val("SELECT summary FROM project WHERE id=?", (self.pid,)), "G0 で入れた概要")
+        self.assertIn("project:summary", r["replaced"])
+        self.assertNotEqual(self.store.val("SELECT summary FROM project WHERE id=?", (self.pid,)), "G0 で入れた概要")
+        self.assertIn("G0 で入れた概要", [x["body"] for x in self.m.last_run(self.pid)["previous"]])
 
     def test_one_time_migration_is_overwritten(self):
         # 10/09 に準備シートから一度だけ移した節は人の手ではないので写す。人が直した節は守る
@@ -117,7 +139,9 @@ class PlanSheetSync(unittest.TestCase):
                       (self.pid, "C.target", "石原さんが書いたターゲット", "chieko", "2026-11-20 10:00:00"))
         r = self.m.sync(self.pid, "u", data=sheet())
         self.assertEqual(self.sec("C.diff"), "差別化A\n差別化B")
-        self.assertIn("section:C.target", r["kept"])
+        self.assertIn("section:C.target", r["replaced"])                    # 人が書いた節も上書き（以前の値は残す・12/15）
+        self.assertNotIn("section:C.diff", r["replaced"])                   # 一度きりの移行分は以前の値に残さない
+        self.assertIn("石原さんが書いたターゲット", [x["body"] for x in self.m.last_run(self.pid)["previous"]])
 
     def test_template_only_material_is_not_written(self):
         t = sheet()

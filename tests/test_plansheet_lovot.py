@@ -147,21 +147,17 @@ class Lovot(unittest.TestCase):
         self.assertFalse(self.m.is_lovot(t))
         self.assertTrue(self.m.is_lovot(lovot()[1]))
 
-    def test_edited_field_is_kept_and_reported(self):
+    def test_edited_field_is_overwritten_and_previous_shown(self):
+        # 12/15 石原さん: スプシが常に正。12/03 の「上書きしない・違えば知らせる」はやめた
         self.m.sync(self.pid, "u", data=lovot())
         self.project.save_section(self.pid, "C.target", "カルテで書き直したターゲット", "u")
         r = self.m.sync(self.pid, "u", data=lovot())
-        self.assertIn("section:C.target", r["kept"])
-        self.assertEqual(self.sec("C.target"), "カルテで書き直したターゲット")
+        self.assertIn("section:C.target", r["replaced"])
+        self.assertEqual(self.sec("C.target"), "オフ会に行くオーナー")
         last = self.m.last_run(self.pid)
-        d = [x for x in last["differs"] if x["sheet"] == "オフ会に行くオーナー"]
-        self.assertEqual(len(d), 1, last["differs"])
-        self.assertTrue(d[0]["field"].startswith("ターゲット"))
-        # 同じ値に戻したら「違う」には出ない
-        self.store.ex("UPDATE project_section SET body='オフ会に行くオーナー' WHERE project_id=? AND section_key='C.target'", (self.pid,))
-        self.store.conn().commit()
-        self.m.sync(self.pid, "u", data=lovot())
-        self.assertEqual([x for x in self.m.last_run(self.pid)["differs"] if x["field"].startswith("ターゲット")], [])
+        self.assertEqual(last["differs"], [])
+        pv = [x for x in last["previous"] if x["field"].startswith("ターゲット")]
+        self.assertEqual([x["body"] for x in pv], ["カルテで書き直したターゲット"])
 
 
 if __name__ == "__main__":

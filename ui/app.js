@@ -1000,7 +1000,8 @@
     });
     return f;
   }
-  /** 企画スプシから取り込む（FR-332 段階2・ADR-169）。毎朝も写す（発売済まで）。NP で手で直した欄は上書きしない */
+  /** 企画スプシから取り込む（FR-332 段階2・ADR-169）。毎朝も写す（発売済まで）。
+   *  12/15 から企画スプシが正: スプシに記載がある欄はカルテで直していても上書きし、以前のカルテの値を開いて見られる（FR-349・ADR-176） */
   function planSheetSync(pid, h) {
     var w = el("div", { "class": "np-sub" });
     var r = h.plan_sheet_run;
@@ -1009,6 +1010,7 @@
       var t = "最後に取り込んだ: " + x.ran_at + "（" + (x.ran_by === "daily" ? "毎朝" : x.ran_by) + "）";
       if (!x.ok) return t + "。読めませんでした: " + (x.message || "");
       t += "。写した " + (x.written.length ? x.written.join("・") : "なし");
+      if ((x.replaced || []).length) t += "（うちカルテで直してあった欄: " + x.replaced.join("・") + "）";
       return t;
     }
     var st = el("span", { role: "status", text: said(r) });
@@ -1017,13 +1019,24 @@
     // カルテで直してあって写さなかった欄 = スプシと違う欄（石原さん 12/3）。スプシの値を開いて見られる
     var df = (r && r.ok && r.differs) || [];
     if (df.length) {
-      var box = el("div", { "class": "np-warn" }, [txt("スプシと違う欄があります（カルテで直してあるので、上書きしていません）: " + df.map(function (d) { return d.field; }).join("・"))]);
+      var box = el("div", { "class": "np-warn" }, [txt("スプシと違う欄があります（開発タイプは空のときだけ写すので、上書きしていません）: " + df.map(function (d) { return d.field; }).join("・"))]);
       df.forEach(function (d) {
         if (!d.sheet) return;
         box.appendChild(el("details", null, [el("summary", { text: d.field + " のスプシの内容を見る" }),
           el("pre", { "class": "np-pre", text: d.sheet })]));
       });
       w.appendChild(box);
+    }
+    // 上書きする前のカルテの値（石原さん 12/15 の ③）。欄ごとに開いて見る
+    var pv = (r && r.previous) || [];
+    if (pv.length) {
+      var pb = el("details", null, [el("summary", { text: "スプシで上書きする前のカルテの値（" + pv.length + " 件）" })]);
+      pv.forEach(function (v) {
+        pb.appendChild(el("details", null, [el("summary", { text: v.field + "（" + v.replaced_at.slice(0, 16) + " に上書き"
+            + (v.written_by ? "・書いた人 " + v.written_by : "") + "）" }),
+          el("pre", { "class": "np-pre", text: v.body })]));
+      });
+      w.appendChild(pb);
     }
     if (h.editable) {
       var bt = el("button", { type: "button", "class": "np-btn np-btn-sm", text: "スプシから取り込む" });
