@@ -46,6 +46,7 @@ SECTIONS = [
     {"key": "F", "title": "どう出すか", "asks": "出せる理由", "fields": [
         ("F.name", "商品名（社内呼称）の検討"),
         ("F.lp", "LP依頼用"),
+        ("F.wireframe", "ワイヤーフレームの URL（LP依頼に付けて WEB チームへ届きます）"),
         ("F.channel", "販路別の掲載"),
         ("F.testorder", "テスト注文（手順と確認項目）"),
         ("F.code", "CIP の商品コード（登録は「CIP への登録」で）"),
@@ -332,6 +333,7 @@ def detail(project_id: str, user_id: str = "") -> dict | None:
     return {
         "id": p["id"],
         "today": store.today_s(),          # 期間の帯の「今日」（日本の日付。画面で UTC から作らない）
+        "lp_requests": _lp_requests(p["id"]),   # WEB チームへ出した LP 依頼（ADR-179）
         "header": {
             "product": product_label(p),
             "name": display_name(p),
@@ -746,3 +748,7 @@ def set_launch_date(pid: str, date: str, reason: str, user_id: str) -> dict:
             sc = {"ok": False, "why": f"目安を計算できませんでした（{type(e).__name__}）"}
     return {"ok": True, "changed": True, "launch_date": date, "schedule": sc}
 
+
+def _lp_requests(pid: str) -> list[dict]:
+    from app import lpreq
+    return lpreq.requests(pid)

@@ -102,7 +102,7 @@ def build(pid: str) -> dict:
         return {"label": label, "lines": _lines(v)} if lines else {"label": label, "text": v}
 
     price = []
-    v = store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1", (pid,))
+    v = _cost_current(pid)
     if v is not None and v["price_ex_tax"] is not None:
         rate = v["tax_rate"] if v["tax_rate"] is not None else cost.TAX_DEFAULT
         price.append({"label": "販売価格", "text": f"{v['price_ex_tax']:,.0f}円（税抜）／{round(v['price_ex_tax'] * (1 + rate / 100)):,}円（税込）"
@@ -278,3 +278,9 @@ def version(pid: str, ver: int) -> dict:
     d = dict(r)
     d["page"] = json.loads(d.pop("content_json"))
     return d
+
+
+def _cost_current(pid):
+    """いまの試算原価の版（企画スプシの確認前の下書きは除く・ADR-178）。"""
+    from app import cost
+    return cost.current(pid)

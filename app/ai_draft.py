@@ -151,7 +151,7 @@ def inputs(project_id: str, kind: str) -> dict:
                      ("occasion", "機会（なぜその日か）")):
         if (p.get(col) or "").strip():
             d[lab] = p[col].strip()
-    v = store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1", (project_id,))
+    v = _cost_current(project_id)
     if v is not None and v["price_ex_tax"] is not None:
         rate = v["tax_rate"] if v["tax_rate"] is not None else cost.TAX_DEFAULT
         d["販売価格（試算）"] = f"{round(v['price_ex_tax'] * (1 + rate / 100)):,}円（税込）"
@@ -178,7 +178,7 @@ def facts(project_id: str, which: str, p: dict) -> dict:
     from . import cost
     out: dict = {}
     if which == "price":
-        v = store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1", (project_id,))
+        v = _cost_current(project_id)
         rate = cost.tax_rate()
         out["消費税率（%）"] = rate
         if v is None:
@@ -392,3 +392,9 @@ def reject(proposal_id: int, user_id: str, note: str = "") -> dict:
         c.execute("UPDATE project_ai_proposal SET state='見送り', decided_by=?, decided_at=?, decided_note=? WHERE id=?",
                   (user_id, store.now_s(), (note or "").strip() or None, proposal_id))
     return {"ok": True, "project_id": p["project_id"]}
+
+
+def _cost_current(pid):
+    """いまの試算原価の版（企画スプシの確認前の下書きは除く・ADR-178）。"""
+    from app import cost
+    return cost.current(pid)

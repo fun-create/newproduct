@@ -51,7 +51,7 @@ def _targets(pid: str, p: dict) -> list[dict]:
 
 def estimate(pid: str) -> dict | None:
     """最新の版の1個あたり（税抜）。版が無ければ None。"""
-    v = cost._latest(pid)
+    v = cost.current(pid)
     if v is None:
         return None
     lines = store.rows(store.q("SELECT * FROM cost_line WHERE version_id=?", (v["id"],)))

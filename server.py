@@ -982,6 +982,11 @@ class H(BaseHTTPRequestHandler):
         # LP依頼書（FR-118）。**作るだけ。送らない**
         if len(parts) == 3 and parts[0] == "projects" and parts[2] == "lp-request" and method == "GET":
             return self.sendj(200, lpreq_m.build(parts[1]))
+        # WEB チームへ LP 依頼を出す（ADR-179）。宛先にタスクを作り、リンクはカルテの LP依頼書に残す
+        if len(parts) == 3 and parts[0] == "projects" and parts[2] == "lp-request-send" and method == "POST":
+            r = lpreq_m.send(parts[1], uid)
+            store.audit(uid, "project.lp-request-send", parts[1], {"id": r["id"], "to": r["to"]}, ip)
+            return self.sendj(200, r)
 
         # 新商品の発売後の売上（FR-183）。見るだけ
         if len(parts) == 3 and parts[0] == "projects" and parts[2] == "reschedule" and method == "GET":
@@ -1044,6 +1049,8 @@ class H(BaseHTTPRequestHandler):
                                  d.get("reason", ""), uid)
             elif what == "cost-version":
                 r = cost_m.new_version(pid, d, uid)
+            elif what == "cost-confirm":                     # 企画スプシから作った下書きを確認する（ADR-178）
+                r = cost_m.confirm(pid, d.get("version_id"), uid)
             elif what == "cost-version-update":
                 r = cost_m.update_version(pid, d.get("version_id"), d, uid)
             elif what == "cost-line":

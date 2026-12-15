@@ -1223,14 +1223,48 @@
         wp.appendChild(btnRow([navBtn("#/projects/" + encodeURIComponent(d.id) + "/web", "WEBチームへ渡す画面を開く")]));
         b.appendChild(wp);
 
-        // LP依頼書（FR-118）。カルテの項目から作る。**送らない**（人が見て貼る）
+        // LP依頼書（FR-118）。カルテの項目から作る。12-15 から WEB チームへ依頼を出せる（ADR-179）
         var lp = el("div", { "class": "np-card", id: "np-sec-lpreq" });
         lp.appendChild(el("h2", { text: "LP依頼書" }));
         var lpb = el("button", { type: "button", text: "カルテから LP依頼書を作る" });
-        lp.appendChild(el("p", null, [lpb, el("span", { "class": "np-sub", text: "　送りはしません。文面を確かめてから貼り付けて渡してください。" })]));
+        lp.appendChild(el("p", null, [lpb, el("span", { "class": "np-sub", text: "　文面と、企画スプシの【LP依頼用】商品内容・ワイヤーフレームのリンクを確かめてから、WEB チームへ依頼を出せます。" })]));
+        var lpPast = el("div");
+        lp.appendChild(lpPast);
+        function lpLink(label, url) {
+          return el("li", null, [txt(label + ": "), url && /^https?:\/\//i.test(url)
+            ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: url }) : txt("（未記入）")]);
+        }
+        function lpRequests(rs) {
+          while (lpPast.firstChild) lpPast.removeChild(lpPast.firstChild);
+          if (!rs || !rs.length) return;
+          lpPast.appendChild(el("h3", { text: "出した LP 依頼（" + rs.length + " 件）" }));
+          rs.forEach(function (q) {
+            lpPast.appendChild(el("p", { "class": "np-sub", text: q.requested_at.slice(0, 16) + "　" + q.requested_by + " が依頼"
+              + "　宛先 " + q.recipients.join("・") + (q.done.length ? "（完了: " + q.done.join("・") + "）" : "") }));
+            lpPast.appendChild(el("ul", null, [lpLink("企画スプシの【LP依頼用】商品内容", q.sheet_link), lpLink("ワイヤーフレーム", q.wireframe_url)]));
+            lpPast.appendChild(el("details", null, [el("summary", { text: "依頼したときの LP依頼書を見る" }), el("pre", { "class": "np-pre", text: q.body || "" })]));
+          });
+        }
+        lpRequests(d.lp_requests);
         lpb.addEventListener("click", function () {
           api("/api/projects/" + encodeURIComponent(d.id) + "/lp-request").then(function (r) {
-            while (lp.childNodes.length > 2) lp.removeChild(lp.lastChild);
+            while (lp.childNodes.length > 3) lp.removeChild(lp.lastChild);
+            lpRequests(r.requests);
+            lp.appendChild(el("ul", null, [lpLink("企画スプシの【LP依頼用】商品内容", r.sheet_link), lpLink("ワイヤーフレーム（F節）", r.wireframe_url)]));
+            if (h.editable && r.recipients.length) {
+              var sb = el("button", { type: "button", "class": "np-btn", text: "WEB チーム（" + r.recipients.map(function (x) { return x.name; }).join("・") + "）へ依頼を出す" });
+              var ss = el("span", { role: "status" });
+              sb.addEventListener("click", function () {
+                var warn = r.missing.length ? "\n埋まっていない項目が " + r.missing.length + " 件あります。" : "";
+                if (!window.confirm(r.recipients.map(function (x) { return x.name; }).join("・") + " さんに LP 依頼のタスクを出します（期限は3営業日後）。" + warn + "\nよろしいですか？")) return;
+                sb.setAttribute("disabled", "disabled"); ss.textContent = "出しています…";
+                post("/api/projects/" + encodeURIComponent(d.id) + "/lp-request-send", {}).then(function (x) {
+                  ss.textContent = x.to.join("・") + " さんに依頼を出しました（期限 " + x.due_on + "）。";
+                  api("/api/projects/" + encodeURIComponent(d.id) + "/lp-request").then(function (r2) { lpRequests(r2.requests); });
+                }).catch(function (e) { ss.textContent = "出せませんでした: " + e.message; sb.removeAttribute("disabled"); });
+              });
+              lp.appendChild(el("p", null, [sb, txt(" "), ss]));
+            }
             if (r.missing.length) lp.appendChild(el("p", { "class": "np-warn", text: "埋まっていない項目が " + r.missing.length + " 件あります（依頼書には「未記入」と出ます）: " + r.missing.join("、") }));
             var ta = el("textarea", { rows: "20", readonly: "readonly", "aria-label": "LP依頼書" });
             ta.value = r.text;
@@ -2651,14 +2685,25 @@
       if (!o.versions.length) {
         box.appendChild(el("p", { "class": "np-note", text: "まだ版がありません。「v1 を作る」から始めてください（ゼロから行を積みます）。" }));
       }
-      o.versions.forEach(function (v) { box.appendChild(versionBlock(P, o, v)); });
-      if (o.editable) {
-        var nb = el("button", { type: "button", text: o.versions.length ? "新しい版を作る（v" + (o.versions[0].version + 1) + "。前の版は残ります）" : "v1 を作る" });
-        nb.addEventListener("click", function () {
-          post(P + "/cost-version", {}).then(function () { go(); }).catch(function (e) { err(box, e); });
-        });
-        box.appendChild(el("p", null, [nb]));
-      }
+      // バリエーションごとに版を持つ（ADR-178）。企画スプシから作った下書きは「確認する」を押すまで、いまの版に使わない
+      var groups = [null].concat(o.variants || []);
+      o.versions.forEach(function (v) { if (groups.indexOf(v.variant) < 0) groups.push(v.variant); });
+      var multi = (o.variants || []).length > 0;
+      if (multi) box.appendChild(el("p", { "class": "np-sub", text: "版はバリエーションごとに持てます。企画スプシの⑤原材料・使用資材と⑥販売価格から、取り込みのたびに下書きを作ります。中身を見て「確認する」を押してください（確認するまでは、ゲートや LP依頼書の価格に使いません）。" }));
+      var next = o.versions.length ? o.versions[0].version + 1 : 1;
+      groups.forEach(function (g) {
+        var vs = o.versions.filter(function (v) { return v.variant === g; });
+        if (!vs.length && g !== null && !o.editable) return;
+        if (multi) box.appendChild(el("h4", { text: g === null ? "案件全体" : "バリエーション：" + g }));
+        vs.forEach(function (v) { box.appendChild(versionBlock(P, o, v)); });
+        if (o.editable) {
+          var nb = el("button", { type: "button", "class": "np-btn np-btn-sm", text: (vs.length ? "新しい版を作る" : "版を作る") + "（v" + next + (vs.length ? "。前の版は残ります" : "") + "）" });
+          nb.addEventListener("click", function () {
+            post(P + "/cost-version", g === null ? {} : { variant: g }).then(function () { go(); }).catch(function (e) { err(box, e); });
+          });
+          box.appendChild(el("p", null, [nb]));
+        }
+      });
       box.appendChild(costCheckBlock(P));
     }).catch(function (e) { err(box, e); });
   }
@@ -2835,8 +2880,18 @@
   function versionBlock(P, o, v) {
     var w = el("div", { "class": "np-field" });
     var t = v.totals;
-    w.appendChild(el("h4", { text: "v" + v.version + (v.latest ? "（最新）" : "（前の版・変更不可）")
-      + "　確度 " + dash(v.confidence) + "　作成 " + dash(v.created_at) + " " + dash(v.created_by) }));
+    w.appendChild(el("h4", { text: "v" + v.version + (v.variant ? "・" + v.variant : "") + (v.latest ? "（最新）" : "（前の版・変更不可）")
+      + (v.draft ? "（企画スプシからの下書き・確認待ち）" : "")
+      + "　確度 " + dash(v.confidence) + "　作成 " + dash(v.created_at) + " " + dash(v.created_by)
+      + (v.confirmed_at ? "　確認 " + v.confirmed_at + " " + dash(v.confirmed_by) : "") }));
+    if (v.draft && o.editable) {
+      var cb = el("button", { type: "button", "class": "np-btn", text: "この下書きを確認する" });
+      cb.addEventListener("click", function () {
+        post(P + "/cost-confirm", { version_id: v.id }).then(function () { go(); })
+          .catch(function (e) { w.appendChild(el("p", { "class": "np-err", text: e.message })); });
+      });
+      w.appendChild(el("p", null, [cb, txt(" 中身が合っていれば押してください。直すときは下の欄で直してから押します。")]));
+    }
     var unknown = t.direct.unknown ? "（未確定 " + t.direct.unknown + " 行を含む。その分は入っていません）" : "";
     w.appendChild(table(["項目", "金額"], [
       el("tr", null, [el("td", { text: "材料費" }), el("td", { "class": "np-num", text: cyen(t.material.yen) + (t.material.unknown ? "＋未確定" + t.material.unknown + "行" : "") })]),

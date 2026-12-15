@@ -10,6 +10,8 @@
 - 粗利＝販売価格 − 直接費（材料費＋外注費）。**工数費は別列で、粗利から引かない**
   （seisan の管理会計方針・F-7-3・FR-94）
 - **前の版は書き換えない。**直すときは新しい版を作る（FR-92）
+- **版はバリエーションごとに持てる**（variant。NULL は案件全体・2026-12-15 石原さん・ADR-178）。版の番号は案件で通し
+- **企画スプシから作った版は下書き。**「確認する」を押すまで、ゲート・LP依頼書などの「いまの版」（current）に使わない
 """
 from __future__ import annotations
 
@@ -258,28 +260,65 @@ def deadline(p: dict, cands: list[dict], today: _dt.date | None = None) -> dict:
 
 
 # ── 試算原価（FR-88・89・90・91・92）────────────────────────────
-def _latest(pid: str):
-    return store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1",
+_ANY = object()
+DRAFT_SQL = "(draft_source IS NOT NULL AND confirmed_at IS NULL)"
+
+
+def _latest(pid: str, variant=_ANY):
+    """最新の版。variant を渡せばそのバリエーションの中で（None = 案件全体の版）。"""
+    if variant is _ANY:
+        return store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1", (pid,))
+    return store.one("SELECT * FROM cost_version WHERE project_id=? AND variant IS ? ORDER BY version DESC LIMIT 1",
+                     (pid, variant))
+
+
+def current(pid: str):
+    """いまの版＝確認していない下書きを除いた最新の版（ゲート・LP依頼書・モール依頼・発売後の突き合わせが使う）。"""
+    return store.one(f"SELECT * FROM cost_version WHERE project_id=? AND NOT {DRAFT_SQL} ORDER BY version DESC LIMIT 1",
                      (pid,))
 
 
+def is_draft(v) -> bool:
+    return bool(v["draft_source"]) and not v["confirmed_at"]
+
+
+def confirm(pid: str, vid, user_id: str) -> dict:
+    """企画スプシから作った下書きを確認する（人は押すだけ・ADR-178）。"""
+    _editable(pid)
+    v = store.one("SELECT * FROM cost_version WHERE id=? AND project_id=?", (int(vid), pid))
+    if v is None:
+        raise LookupError("その版はこの案件にありません")
+    if not is_draft(v):
+        return {"ok": True, "already": True}
+    now = store.now_s()
+    with store.tx() as c:
+        c.execute("UPDATE cost_version SET confirmed_by=?, confirmed_at=? WHERE id=?", (user_id, now, int(vid)))
+        c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what) VALUES (?,?,?,?)",
+                  (pid, now, user_id, f"試算原価 v{v['version']}" + (f"（{v['variant']}）" if v["variant"] else "") + " の下書きを確認した"))
+    return {"ok": True}
+
+
 def new_version(pid: str, f: dict, user_id: str) -> dict:
-    """新しい版。**前の版の行をそのまま写す**（前の版は残る・書き換えない）。"""
+    """新しい版。**同じバリエーションの前の版の行をそのまま写す**（前の版は残る・書き換えない）。"""
     _editable(pid)
     conf = (f.get("confidence") or "").strip() or None
     if conf is not None and conf not in CONFIDENCE:
         raise ValueError("確度は 高／中／低 から選んでください")
-    prev = _latest(pid)
-    ver = (prev["version"] + 1) if prev else 1
+    variant = (f.get("variant") or "").strip() or None
+    if variant and store.one("SELECT 1 FROM project_variant WHERE project_id=? AND label=?", (pid, variant)) is None:
+        raise ValueError(f"バリエーション「{variant}」はこの案件にありません")
+    prev = _latest(pid, variant)
+    top = _latest(pid)
+    ver = (top["version"] + 1) if top else 1
     now = store.now_s()
     price = _num(f.get("price_ex_tax"), "販売価格") if "price_ex_tax" in f else (
         prev["price_ex_tax"] if prev else None)
     with store.tx() as c:
         cur = c.execute(
             "INSERT INTO cost_version (project_id,version,confidence,price_ex_tax,tax_rate,note,"
-            "created_by,created_at,updated_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "created_by,created_at,updated_by,updated_at,variant) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (pid, ver, conf or (prev["confidence"] if prev else None), price, tax_rate(),
-             _txt(f.get("note")), user_id, now, user_id, now))
+             _txt(f.get("note")), user_id, now, user_id, now, variant))
         vid = cur.lastrowid
         if prev:
             c.execute("INSERT INTO cost_line (version_id,seq,part,name,qty,unit,unit_price,"
@@ -293,7 +332,7 @@ def _guard_latest(pid: str, vid) -> dict:
     v = store.one("SELECT * FROM cost_version WHERE id=? AND project_id=?", (int(vid), pid))
     if v is None:
         raise LookupError("その版はこの案件にありません")
-    lt = _latest(pid)
+    lt = _latest(pid, v["variant"])
     if lt["id"] != v["id"]:
         raise ValueError(f"v{v['version']} は前の版です。直すときは新しい版を作ってください（前の版は残します）")
     return dict(v)
@@ -390,18 +429,20 @@ def overview(pid: str, user_id: str | None = None) -> dict:
     cands = candidates(pid)
     vs = store.rows(store.q("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC",
                             (pid,)))
-    versions = []
+    versions, seen = [], set()
     for v in vs:
         lines = store.rows(store.q("SELECT * FROM cost_line WHERE version_id=? ORDER BY seq, id",
                                    (v["id"],)))
         versions.append({**v, "lines": lines, "totals": totals(v, lines),
-                         "latest": v is vs[0]})
+                         "latest": v["variant"] not in seen, "draft": is_draft(v)})
+        seen.add(v["variant"])                     # バリエーションごとの最新（None は案件全体）
     from app import seisan
     return {"can_register": bool(user_id) and seisan.can_register(user_id),
             "kinds": KINDS, "parts_material": PARTS_MATERIAL, "parts": PARTS,
             "confidence": CONFIDENCE, "tax_rate": tax_rate(),
             "editable": p["source_of_truth"] == "app",
-            "candidates": cands, "deadline": deadline(p, cands), "versions": versions}
+            "candidates": cands, "deadline": deadline(p, cands), "versions": versions,
+            "variants": [r["label"] for r in store.q("SELECT label FROM project_variant WHERE project_id=? ORDER BY id", (pid,))]}
 
 
 # ── 案件をまたいだ一覧（#/cost）──────────────────────────────
@@ -418,7 +459,7 @@ def board() -> list[dict]:
         p = dict(p)
         cands = candidates(p["id"])
         d = deadline(p, cands)
-        v = _latest(p["id"])
+        v = current(p["id"])
         t = None
         if v is not None:
             lines = store.rows(store.q("SELECT * FROM cost_line WHERE version_id=?", (v["id"],)))
@@ -439,8 +480,10 @@ def board() -> list[dict]:
 
 # ── ゲート（G3「試算原価 v1」）──────────────────────────────
 def gate_state(pid: str) -> tuple[bool, str]:
-    v = _latest(pid)
+    v = current(pid)
     if v is None:
+        if _latest(pid) is not None:
+            return False, "企画スプシから作った下書きがあります。「原価・調達」で確認すると埋まります"
         return False, "試算原価の版がありません"
     lines = store.rows(store.q("SELECT * FROM cost_line WHERE version_id=?", (v["id"],)))
     t = totals(dict(v), lines)
@@ -449,4 +492,60 @@ def gate_state(pid: str) -> tuple[bool, str]:
     why = f"v{v['version']}（直接費 {t['direct']['yen'] if t['direct']['yen'] is not None else '未確定'}円"
     if t["direct"]["unknown"]:
         why += f"・未確定 {t['direct']['unknown']} 行を含む"
-    return True, why + "）"
+    return True, why + "）" + (f"・{v['variant']}" if v["variant"] else "")
+
+
+# ── 企画スプシからの下書き（ADR-178）──────────────────────────
+SHEET = "企画スプシ"
+
+
+def _yen(v) -> float | None:
+    t = str(v or "").replace("¥", "").replace("￥", "").replace(",", "").replace("円", "").strip()
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def draft_from_sheet(c, pid: str, rows: list[dict], now: str) -> list[str]:
+    """rows = [{variant, material_in_tax, labor, price_ex_tax}]。バリエーションごとに、値が変わっていれば下書きを作る。
+    確認していない企画スプシの下書きは作り直す（積み上げない）。人が作った版・確認済みの版は書き換えない。
+    c はトランザクション。作った・直したバリエーション名を返す。"""
+    rate = tax_rate()
+    done = []
+    for r in rows:
+        mat = _yen(r.get("material_in_tax"))
+        lab = _yen(r.get("labor"))
+        price = _yen(r.get("price_ex_tax"))
+        if mat is None and lab is None:
+            continue
+        mat_ex = round(mat / (1 + rate / 100), 2) if mat is not None else None
+        lines = []
+        if mat is not None:
+            lines.append(("本体", f"原材料費合計（企画スプシ⑤・税込 {mat:,.0f}円を税抜に）", mat_ex))
+        if lab is not None:
+            lines.append(("工数", "人件費（企画スプシ⑤）", lab))
+        want = sorted((p, round(u, 2)) for p, _, u in lines)
+        lt = c.execute("SELECT * FROM cost_version WHERE project_id=? AND variant IS ? ORDER BY version DESC LIMIT 1",
+                       (pid, r["variant"])).fetchone()
+        if lt is not None:
+            have = sorted((x["part"], round((x["qty"] or 0) * (x["unit_price"] or 0), 2))
+                          for x in c.execute("SELECT part, qty, unit_price FROM cost_line WHERE version_id=?", (lt["id"],)).fetchall())
+            if have == want and (lt["price_ex_tax"] == price or price is None):
+                continue                                    # 変わっていない
+        if lt is not None and lt["draft_source"] == SHEET and not lt["confirmed_at"]:
+            vid = lt["id"]                                  # 確認前の下書きは作り直す
+            c.execute("DELETE FROM cost_line WHERE version_id=?", (vid,))
+            c.execute("UPDATE cost_version SET price_ex_tax=COALESCE(?,price_ex_tax), tax_rate=?, updated_by=?, updated_at=? WHERE id=?",
+                      (price, rate, SHEET, now, vid))
+        else:
+            ver = (c.execute("SELECT COALESCE(MAX(version),0) FROM cost_version WHERE project_id=?", (pid,)).fetchone()[0]) + 1
+            vid = c.execute("INSERT INTO cost_version (project_id,version,price_ex_tax,tax_rate,note,created_by,created_at,"
+                            "updated_by,updated_at,variant,draft_source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (pid, ver, price if price is not None else (lt["price_ex_tax"] if lt is not None else None), rate,
+                             "企画スプシの⑤原材料・使用資材と⑥販売価格から作った下書き", SHEET, now, SHEET, now, r["variant"], SHEET)).lastrowid
+        for i, (part, name, unit) in enumerate(lines, 1):
+            c.execute("INSERT INTO cost_line (version_id,seq,part,name,qty,unit,unit_price) VALUES (?,?,?,?,1,'個',?)",
+                      (vid, i, part, name, unit))
+        done.append(r["variant"])
+    return done

@@ -79,6 +79,12 @@ def sheet_titles(sid: str) -> list[str]:
     return [s["properties"]["title"] for s in d.get("sheets", [])]
 
 
+def sheet_ids(sid: str) -> dict[str, int]:
+    """タブ名 → タブの番号（URL の #gid=）。"""
+    d = _get(f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sid)}?fields=sheets.properties(title,sheetId)")
+    return {s["properties"]["title"]: s["properties"]["sheetId"] for s in d.get("sheets", [])}
+
+
 def title(sid: str) -> str:
     d = _get(f"https://sheets.googleapis.com/v4/spreadsheets/{urllib.parse.quote(sid)}?fields=properties.title")
     return d.get("properties", {}).get("title", "")

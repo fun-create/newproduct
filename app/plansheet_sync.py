@@ -391,6 +391,35 @@ def ex_cost_v2(t: dict) -> str:
     return "\n".join(f"{names.get(c, '（バリエーション名なし）')} ｜ " + " ｜ ".join(per[c]) for c in sorted(per))
 
 
+def ex_cost_rows(t: dict) -> list[dict]:
+    """バリエーションごとの原材料費合計（税込）・人件費（⑤）と販売価格(本店)（税抜）（⑥）。試算原価の下書きの元（ADR-178）。"""
+    names, body = _v2_table(t)
+    if not names:
+        return []
+    per = {c: {"variant": n} for c, n in names.items()}
+    for label, vals in body:
+        key = "material_in_tax" if label.startswith("原材料費合計") else "labor" if label.startswith("人件費") else None
+        if key:
+            for c, v in vals.items():
+                if c in per:
+                    per[c][key] = v
+    tab = _pick(t, "price")
+    rows = t.get(tab) or []
+    h = _find(rows, lambda v: v.startswith("商品バリエーション"))
+    if h:
+        pc = next((c for c in range(h[1] + 1, h[1] + 10) if _cell(rows, h[0], c).replace("\n", "").startswith("販売価格(本店)（税抜）")), None)
+        if pc is not None:
+            by_name = {}
+            for r in range(h[0] + 1, min(h[0] + 15, len(rows))):
+                n = _cell(rows, r, h[1])
+                if n and _v2_value(_cell(rows, r, pc)):
+                    by_name[n] = _cell(rows, r, pc)
+            for d in per.values():
+                if d["variant"] in by_name:
+                    d["price_ex_tax"] = by_name[d["variant"]]
+    return [per[c] for c in sorted(per)]
+
+
 def ex_material(t: dict, tab: str = "④資材の検討・決定") -> str:
     """④決定した資材。**13 行目まで**を行のまま写す（見出しと中身の列がずれているスプシがあるため、列名は付け替えない）。
     V2（⑤原材料・使用資材）があればそちらを読む（ADR-177）。"""
@@ -794,6 +823,7 @@ def extract(tabs: dict, manual_tabs: dict) -> dict:
         out["section:E.method"] = m
     out["_launch_raw"] = h.get("launch_raw") or ""
     out["_variants"] = [] if lovot else ex_variants(tabs)      # V2 の⑤原材料・使用資材（ADR-177）
+    out["_cost_rows"] = [] if lovot else ex_cost_rows(tabs)    # 試算原価の下書き（ADR-178）
     return out
 
 
@@ -852,7 +882,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
     sid = _sid(p["plan_sheet_url"])
     now = store.now_s()
     res = {"project_id": pid, "ok": False, "written": [], "kept": [], "same": [], "notes": [], "kept_values": {},
-           "replaced": [], "variants_added": []}
+           "replaced": [], "variants_added": [], "cost_drafts": []}
     try:
         if not sid:
             raise ValueError("企画スプシの URL が入っていません")
@@ -865,6 +895,7 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
             _log(pid, ran_by, now, res)
         return res
     variants = got.pop("_variants", [])
+    cost_rows = got.pop("_cost_rows", [])
     sl = _launch_norm(got.pop("_launch_raw", ""))
     if sl and p["launch_date"] and sl != p["launch_date"] and sl != "2027-01-01":
         res["notes"].append(f"発売日がスプシ（{sl}）と NP（{p['launch_date']}）で違います。発売日は写しません")
@@ -910,6 +941,11 @@ def sync(pid: str, ran_by: str, apply: bool = True, data: tuple | None = None) -
             if res["variants_added"]:
                 c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
                           (pid, now, USER, "企画スプシからバリエーションを足した", "・".join(res["variants_added"])))
+            from app import cost
+            res["cost_drafts"] = cost.draft_from_sheet(c, pid, cost_rows, now)
+            if res["cost_drafts"]:
+                c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
+                          (pid, now, USER, "企画スプシから試算原価の下書きを作った（確認待ち）", "・".join(res["cost_drafts"])))
             if writes:
                 c.execute("INSERT INTO project_revision (project_id,changed_at,changed_by,what,detail) VALUES (?,?,?,?,?)",
                           (pid, now, USER, "企画スプシから写した",
@@ -924,7 +960,7 @@ def _log(pid, ran_by, now, res):
     with store.tx() as c:
         c.execute("INSERT INTO plan_sheet_run (project_id,ran_at,ran_by,ok,title,message,detail) VALUES (?,?,?,?,?,?,?)",
                   (pid, now, ran_by, 1 if res.get("ok") else 0, res.get("title"), res.get("message"),
-                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values", "replaced", "variants_added")}, ensure_ascii=False)))
+                   json.dumps({k: res[k] for k in ("written", "kept", "same", "notes", "kept_values", "replaced", "variants_added", "cost_drafts")}, ensure_ascii=False)))
 
 
 def label(field: str) -> str:
@@ -951,6 +987,7 @@ def last_run(pid: str) -> dict | None:
     d["differs"] = [{"field": label(f), "sheet": (det.get("kept_values") or {}).get(f)} for f in det.get("kept", [])]
     d["replaced"] = [label(f) for f in det.get("replaced", [])]
     d["variants_added"] = det.get("variants_added", [])
+    d["cost_drafts"] = det.get("cost_drafts", [])
     d["previous"] = previous(pid)
     return d
 

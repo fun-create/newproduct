@@ -48,7 +48,7 @@ def build(pid: str) -> dict:
         return v
 
     # 共通
-    v = store.one("SELECT * FROM cost_version WHERE project_id=? ORDER BY version DESC LIMIT 1", (pid,))
+    v = _cost_current(pid)
     if v is not None and v["price_ex_tax"] is not None:
         rate = v["tax_rate"] if v["tax_rate"] is not None else cost.TAX_DEFAULT
         price = f"{round(v['price_ex_tax'] * (1 + rate / 100)):,}円（税込）　※試算原価 v{v['version']} の販売価格"
@@ -110,3 +110,9 @@ def _store_codes(codes: list[str]) -> dict:
             if it["store_code"] not in out[it["store"]]:
                 out[it["store"]].append(it["store_code"])
     return out
+
+
+def _cost_current(pid):
+    """いまの試算原価の版（企画スプシの確認前の下書きは除く・ADR-178）。"""
+    from app import cost
+    return cost.current(pid)
