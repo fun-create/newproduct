@@ -1487,7 +1487,7 @@
               return el("tr", null, [
                 pick,
                 el("td", { "class": "np-num", text: String(t.seq) }),
-                el("td", null, [h.editable ? statusForm(Object.assign({ kind: "task" }, t)) : txt(t.status)]),
+                el("td", null, [h.editable ? statusForm(t, "task") : txt(t.status)]),
                 h.editable ? dateEditCell("task", t, { lock: true })
                   : el("td", { "class": "np-nowrap" }, [txt(t.due_on ? t.due_on : "期限なし"), t.date_locked ? el("div", null, [tag("固定", "neutral")]) : null]),
                 el("td", { text: t.title }),
@@ -3822,7 +3822,10 @@
 
   /** 進捗を変える。**描き直さない**（点検 H-5・M-3: 描き直すとカルテの書きかけが消え、一覧では行が消えて行き先が分からなかった）。
    *  保存したらその場に「保存しました（元に戻す）」。並行運用の間は、変える前に1回確かめる（シートが正・点検 H-1） */
-  function statusForm(t) {
+  // kind は保存先（task ／ work_item）。**カルテのタスクは t.kind にタスクの種類（実作業・予備）が入っている**ので
+  // 呼ぶ側が渡す（2026-12-17 石原さん: t.kind で "task" を上書きし、保存されないのに「保存しました」と出ていた）
+  function statusForm(t, kind) {
+    kind = kind || t.kind;
     var w = el("span", { "class": "np-statusform" });
     var s = el("select", { "aria-label": "進捗" });
     ["未着手", "着手", "完了", "保留", "対象外"].forEach(function (x) {
@@ -3835,7 +3838,7 @@
     function clearMsg() { while (msg.firstChild) msg.removeChild(msg.firstChild); msg.className = "np-status"; }
     function save(v, back) {
       clearMsg(); msg.textContent = "保存中…";
-      post("/api/tasks/" + t.kind + "/" + t.id + "/status", { status: v }).then(function () {
+      post("/api/tasks/" + kind + "/" + t.id + "/status", { status: v }).then(function () {
         var prev = cur; cur = v; s.value = v; t.status = v;
         clearMsg();
         msg.appendChild(txt(back ? "元に戻しました" : "保存しました（" + v + "）"));

@@ -221,11 +221,21 @@ def listing(when: str = DEFAULT_WHEN, tab: str = "project",
     }
 
 
+def table_of(kind: str) -> str:
+    """URL の種類から表を決める。**知らない種類は断る**（2026-12-17 石原さん: カルテの表がタスクの
+    種類「実作業」を送り、`else` で work_item に落ちて0行の更新のまま「保存しました」と出ていた）。"""
+    if kind == "task":
+        return "task"
+    if kind in ("work", "work_item"):
+        return "work_item"
+    raise ValueError(f"知らないタスクの種類 {kind!r} です（task ／ work）")
+
+
 def set_status(kind: str, task_id: int, status: str, user_id: str,
                ai_used: str | None = None):
     if status not in STATUSES:
         raise ValueError(f"知らない進捗 {status!r}")
-    table = "task" if kind == "task" else "work_item"
+    table = table_of(kind)
     if table == "work_item" and status == "完了":
         r = store.one("SELECT kind, accepted_at FROM work_item WHERE id=?", (task_id,))
         if r is not None and r["kind"] == "他部署依頼" and not r["accepted_at"]:
@@ -233,6 +243,8 @@ def set_status(kind: str, task_id: int, status: str, user_id: str,
             raise ValueError("他部署への依頼は、受け側の完了を記録して閉じます（「受け側が完了」）")
     done = store.now_s() if status == "完了" else None
     prev = store.one(f"SELECT status{', project_id, title' if table == 'task' else ''} FROM {table} WHERE id=?", (task_id,))
+    if prev is None:
+        raise LookupError("そのタスクがありません（保存していません）")
     with store.tx() as c:
         # 案件のタスクの進捗の変更は、カルテの「履歴」に残す（点検 M-3: 誰がいつ完了にしたかが出なかった）
         if table == "task" and prev is not None and prev["status"] != status:
@@ -261,7 +273,7 @@ def check_user(assignee) -> str:
 def set_assignee(kind: str, task_id: int, assignee: str, user_id: str) -> dict:
     """担当を入れる・外す（FR-121 の前提。担当が無いタスクはカレンダーへ送れない）。
     **知らない利用者は入れない**（綴り違いで誰の一覧にも出ないタスクになる）。空は「担当なし」。"""
-    table = "task" if kind == "task" else "work_item"
+    table = table_of(kind)
     a = check_user(assignee)
     if store.one(f"SELECT 1 FROM {table} WHERE id=?", (task_id,)) is None:
         raise LookupError("そのタスクがありません")
@@ -788,7 +800,7 @@ def add_task(project_id: str, f: dict, user_id: str) -> dict:
 
 def update_task(kind: str, task_id: int, f: dict, user_id: str) -> dict:
     """タスク（案件タスク・案件外の仕事）の名前・ロール・開始・期限・時間を直す。送られてきた欄だけ直す。"""
-    table = "task" if kind == "task" else "work_item"
+    table = table_of(kind)
     cur = store.one(f"SELECT * FROM {table} WHERE id=?", (task_id,))
     if cur is None:
         raise LookupError("そのタスクがありません")
